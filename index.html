@@ -1,1634 +1,1349 @@
 <!DOCTYPE html>
 <html lang="de">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>NICO FROG</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Exo+2:wght@400;700;800&display=swap" rel="stylesheet" />
-  <style>
-    :root {
-      --bg0: #0b1724; --bg1: #13273b;
-      --panel: rgba(5,11,20,0.88); --panel-border: rgba(146,191,220,0.4);
-      --text: #def0fa; --muted: #98bad0; --gold: #ffd36e;
-      --danger: #ff7777; --ok: #7cf0ab;
-    }
-    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
-    body {
-      margin: 0; min-height: 100vh; display: grid; place-items: center;
-      color: var(--text); font-family: "Exo 2", sans-serif;
-      background:
-        radial-gradient(circle at 18% 18%, rgba(255,211,110,.17), transparent 35%),
-        radial-gradient(circle at 82% 78%, rgba(105,177,225,.16), transparent 30%),
-        linear-gradient(155deg, var(--bg0), var(--bg1));
-      overflow: hidden;
-    }
-    .wrap { width: min(96vw, 860px); display: grid; gap: 10px; justify-items: center; }
-    canvas {
-      border-radius: 16px; border: 2px solid var(--panel-border);
-      box-shadow: 0 18px 48px rgba(0,0,0,.42); background: #08131d;
-      max-width: 100%; height: auto; image-rendering: pixelated; touch-action: none;
-      display: block;
-    }
-    .ui-bar {
-      width: 100%; display: flex; justify-content: space-between; align-items: center;
-      padding: 6px 12px; background: var(--panel); border: 1px solid var(--panel-border);
-      border-radius: 10px; font-size: 13px; color: var(--muted);
-    }
-    .ui-bar span { color: var(--gold); font-weight: 700; }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>NICO FROG 🐸</title>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Exo+2:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#0a0a1a;display:flex;justify-content:center;align-items:center;
+     min-height:100vh;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{display:block;touch-action:none;image-rendering:pixelated;image-rendering:crisp-edges}
+</style>
 </head>
 <body>
-<div class="wrap">
-  <canvas id="c"></canvas>
-  <div class="ui-bar" id="uiBar">
-    <div>Zone: <span id="uiZone">1</span></div>
-    <div>Highscore: <span id="uiHs">0</span></div>
-    <div>Char: <span id="uiChar">Nico</span></div>
-  </div>
-</div>
+<canvas id="c"></canvas>
 <script>
 'use strict';
+// ============================================================
+//  NICO FROG — Munich Crossy Road Clone
+//  One file, no build tools, no frameworks.
+//
+//  ADD NEW CHARACTERS : extend the CHARS array
+//  ADD NEW ZONES      : extend the ZONES array
+//  ADD SOUNDS         : fill in playSound() below
+// ============================================================
 
-// ============================================================
-// CONSTANTS
-// ============================================================
-const COLS      = 10;
-const TILE      = 48;
-const W         = COLS * TILE;         // 480
-const H         = 14 * TILE;          // 672
-const PSY       = Math.round(H * 0.63); // fixed player screen Y
-const VIS_ROWS  = Math.ceil(H / TILE) + 4;
-const MOVE_MS   = 130;                 // ms per hop tween
-const SAFE_COLS = [0, 9];              // never spawn on edges
-
-// ============================================================
-// CANVAS SETUP
-// ============================================================
 const canvas = document.getElementById('c');
-canvas.width  = W;
-canvas.height = H;
-const ctx = canvas.getContext('2d');
+const ctx    = canvas.getContext('2d');
 
-// ============================================================
-// WEB AUDIO
-// ============================================================
-let AC = null;
-function getAC() {
-  if (!AC) AC = new (window.AudioContext || window.webkitAudioContext)();
-  if (AC.state === 'suspended') AC.resume();
-  return AC;
+const W = 480, H = 640, TILE = 60, COLS = 8;
+const PLAYER_SY = H - 2.5 * TILE; // fixed screen-Y for player centre
+
+function resize(){
+  const s = Math.min(innerWidth/W, innerHeight/H);
+  canvas.style.width  = (W*s)+'px';
+  canvas.style.height = (H*s)+'px';
+  canvas.width  = W;
+  canvas.height = H;
 }
-function beep(freq, type, dur, vol, delay) {
-  try {
-    const ac = getAC();
-    const o = ac.createOscillator();
-    const g = ac.createGain();
-    o.connect(g); g.connect(ac.destination);
-    o.type = type || 'square';
-    o.frequency.value = freq;
-    g.gain.setValueAtTime(0, ac.currentTime + (delay||0));
-    g.gain.linearRampToValueAtTime(vol||0.18, ac.currentTime + (delay||0) + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + (delay||0) + dur);
-    o.start(ac.currentTime + (delay||0));
-    o.stop(ac.currentTime + (delay||0) + dur + 0.05);
-  } catch(e){}
-}
-function sndJump()    { beep(280,'square',0.08,0.12); beep(420,'square',0.06,0.09,0.05); }
-function sndDie()     { beep(180,'sawtooth',0.15,0.22); beep(100,'sawtooth',0.25,0.2,0.1); }
-function sndPowerup() { beep(520,'sine',0.08,0.2); beep(780,'sine',0.1,0.18,0.07); beep(1040,'sine',0.12,0.15,0.14); }
-function sndSplash()  { beep(90,'sawtooth',0.2,0.25); }
-function sndCar()     { beep(160,'sawtooth',0.06,0.12); }
-function sndCombo()   { beep(660,'sine',0.05,0.15); }
+resize();
+addEventListener('resize', resize);
 
-// ============================================================
-// CHARACTERS
-// ============================================================
-// Add new characters here
-const CHARS = {
-  nico:  { name:'Nico',          speedMod:1.00, special:null,            unlock:0   },
-  boris: { name:'Bavarian Boris',speedMod:0.85, special:'tram_half',     unlock:15  },
-  sigi:  { name:'Sunny Sigi',    speedMod:1.20, special:null,            unlock:30  },
-  koenig:{ name:'Wiesn-König',   speedMod:1.00, special:'more_powerups', unlock:50  },
-  dark:  { name:'DARK NICO',     speedMod:1.00, special:'double_points', unlock:100 },
-  geist: { name:'Geist-Nico',    speedMod:1.00, special:'phase',         unlock:-1  }, // easter egg
-};
-const CHAR_KEYS = Object.keys(CHARS);
+// ── sound stub ─────────────────────────────────────────────
+// ADD SOUNDS: create AudioBuffers / Howl instances here
+function playSound(/*name*/){ /* stub */ }
 
-// ============================================================
-// ZONES
-// ============================================================
-// Add new zones here
-const ZONES = [
-  { name:'Münchner Stadtverkehr', bg:'#1a1a2e', road:'#2a2a3e', line:'#ffd700',
-    rowTypes:['grass','road','road','tram','road','grass'],
-    obstacleSpeeds:[1.5,3.5], accentColor:'#ffd700', darkOverlay:false },
-  { name:'Die Isar',             bg:'#0d3b2e', road:'#1a6b5a', line:'#7ecec4',
-    rowTypes:['grass','water','water','water','grass'],
-    obstacleSpeeds:[0.8,1.5], accentColor:'#7ecec4', darkOverlay:false },
-  { name:'Oktoberfest',          bg:'#3b1f0a', road:'#5c3010', line:'#ffd700',
-    rowTypes:['grass','crowd','crowd','crowd','grass'],
-    obstacleSpeeds:[1.0,2.5], accentColor:'#d4a017', darkOverlay:false },
-  { name:'Autobahn A9 Nacht',    bg:'#050510', road:'#0a0a1a', line:'#ff4444',
-    rowTypes:['grass','highway','highway','highway','highway','grass'],
-    obstacleSpeeds:[4.0,8.0], accentColor:'#ff4444', darkOverlay:true  },
-  { name:'Englischer Garten',    bg:'#1a3a1a', road:'#2a5a2a', line:'#88ff88',
-    rowTypes:['grass','park','park','park','grass'],
-    obstacleSpeeds:[2.0,4.0], accentColor:'#88ff88', darkOverlay:false },
-  { name:'U-Bahn Schacht',       bg:'#111111', road:'#222222', line:'#ff7700',
-    rowTypes:['grass','subway','subway','subway','subway'],
-    obstacleSpeeds:[2.0,5.0], accentColor:'#ff7700', darkOverlay:false },
+// ── persistence ────────────────────────────────────────────
+const SK = 'nico_frog_v4';
+let sv = {};
+try { sv = JSON.parse(localStorage.getItem(SK)) || {}; } catch{}
+if (!sv.hi)  sv.hi  = {};          // {charId: highscore}
+if (!sv.ul)  sv.ul  = {nico:1};    // {charId: 1} if unlocked
+if (!sv.zds) sv.zds = 0;           // zero-death streak (Geist easter egg)
+function persist(){ try{ localStorage.setItem(SK,JSON.stringify(sv)); }catch{} }
+
+// ── helpers ────────────────────────────────────────────────
+const rng    = (a,b) => a + Math.random()*(b-a);
+const rngI   = (a,b) => Math.floor(a + Math.random()*(b-a+1));
+const lerp   = (a,b,t) => a+(b-a)*t;
+const clamp  = (v,a,b) => Math.max(a,Math.min(b,v));
+const ease   = t => t<.5 ? 2*t*t : -1+(4-2*t)*t;
+
+// ── CHARACTERS ─────────────────────────────────────────────
+// ADD NEW CHAR: copy one block, give unique id, set unlockReq
+const CHARS = [
+  { id:'nico',    name:'Nico',          desc:'Der Original Münchner Frosch. Ausgewogen.',
+    body:'#2d8f2d', skin:'#4caf50', eye:'#fff',
+    unlockReq:null,
+    speed:1, scoreMult:1, powRate:1, extra:null },
+
+  { id:'boris',   name:'Bavarian Boris', desc:'Träger, aber Stau-resistent.',
+    body:'#1b5e20', skin:'#388e3c', eye:'#fff',
+    unlockReq:{type:'score',ch:'nico',n:15},
+    speed:.85, scoreMult:1, powRate:1, extra:'lederhose', stauResist:true },
+
+  { id:'sigi',    name:'Sunny Sigi',    desc:'Schnellere Bewegung. Voll cool.',
+    body:'#0a5e0a', skin:'#43a047', eye:'#fff',
+    unlockReq:{type:'score',ch:'nico',n:30},
+    speed:1.25, scoreMult:1, powRate:1, extra:'shades' },
+
+  { id:'koenig',  name:'Wiesn-König',   desc:'Power-ups spawnen viel öfter.',
+    body:'#f57f17', skin:'#fbc02d', eye:'#fff',
+    unlockReq:{type:'score',ch:'nico',n:50},
+    speed:1, scoreMult:1, powRate:2, extra:'crown' },
+
+  { id:'darknico',name:'DARK NICO',     desc:'Maximale Schwierigkeit. Doppelte Punkte.',
+    body:'#111122', skin:'#1a1a2e', eye:'#ffd700',
+    unlockReq:{type:'score',ch:'nico',n:100},
+    speed:1, scoreMult:2, powRate:1, extra:'chain', hard:true },
+
+  { id:'geist',   name:'Geist-Nico',    desc:'Einmal pro Run durch Hindernisse gehen.',
+    body:'#b0bec5', skin:'#cfd8dc', eye:'#81d4fa',
+    unlockReq:{type:'special',key:'zds',n:3},
+    speed:1, scoreMult:1, powRate:1, extra:null, ghost:true },
 ];
 
-// ============================================================
-// POWER-UPS
-// ============================================================
-// Add new power-ups here
-const POWERUP_DEFS = {
-  shield:   { label:'🛡️ Schild',    color:'#4499ff', bg:'#1133aa' },
-  zeitlupe: { label:'⏱️ Zeitlupe',  color:'#44ffee', bg:'#006655' },
-  rakete:   { label:'🚀 Rakete',    color:'#ff4444', bg:'#771111' },
-  masskrug: { label:'🍺 Maßkrug',   color:'#d4a017', bg:'#5a3a00' },
-};
+// ── ZONES ──────────────────────────────────────────────────
+// ADD NEW ZONE: copy block, set pattern (safe|shore|divider|platform = no kill;
+//   road|tram|highway = vehicles;  water = need platform;
+//   festival|bike|jogger|surfer|subway = walkers)
+const ZONES = [
+  { id:'city',     name:'Münchner Stadtverkehr',
+    bg:'#1a1a2e', bg2:'#0f3460', road:'#2c3e50', safe:'#4a6741', mark:'#ffd700',
+    rows:20, smin:1.5, smax:4.5, special:'police',
+    pattern:['safe','road','road','tram','road','road','safe','road','tram',
+              'road','road','safe','road','road','tram','road','safe','road','road','road'] },
 
-// ============================================================
-// STORAGE
-// ============================================================
-const SAVE_KEY = 'nico_frog_v2';
-let DATA = loadData();
+  { id:'isar',     name:'Die Isar',
+    bg:'#0d3b5e', bg2:'#1565c0', road:'#1565c0', safe:'#4a7a3a', mark:'#4fc3f7',
+    rows:20, smin:.8, smax:2.5, special:'bier',
+    pattern:['shore','water','water','water','shore','water','water','water',
+              'shore','water','water','shore','water','water','water','shore','water','water','shore','water'] },
 
-function defaultData() {
-  const chars = {};
-  CHAR_KEYS.forEach(k => chars[k] = { highscore:0, unlocked: k==='nico' });
-  return { characters: chars, lastChar:'nico', czDeaths:0 };
-}
-function loadData() {
-  try {
-    const d = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
-    if (!d || !d.characters) return defaultData();
-    return d;
-  } catch(e) { return defaultData(); }
-}
-function saveData() {
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify(DATA)); } catch(e){}
-}
+  { id:'wiesn',    name:'Oktoberfest',
+    bg:'#3e1c02', bg2:'#5d2e0c', road:'#7b3f00', safe:'#5d4037', mark:'#ffd700',
+    rows:20, smin:.6, smax:2, special:'festzelt',
+    pattern:['safe','festival','festival','safe','festival','festival','festival',
+              'safe','festival','festival','safe','festival','festival','safe',
+              'festival','festival','festival','safe','festival','safe'] },
 
-// ============================================================
-// GAME STATE
-// ============================================================
-let SCREEN = 'start'; // 'start' | 'playing' | 'paused' | 'dead'
-let selectedCharIdx = CHAR_KEYS.indexOf(DATA.lastChar || 'nico');
-if (selectedCharIdx < 0) selectedCharIdx = 0;
+  { id:'autobahn', name:'Autobahn A9 — Nacht',
+    bg:'#050510', bg2:'#0a0a1a', road:'#0d0d1f', safe:'#1a1a1a', mark:'#3a3a5a',
+    rows:20, smin:4, smax:10, special:'stau', night:true,
+    pattern:['divider','highway','highway','highway','divider','highway','highway',
+              'highway','highway','divider','highway','highway','highway','divider',
+              'highway','highway','highway','highway','divider','highway'] },
 
-// In-game variables — reset by startGame()
-let score, maxRow, playerRow, combo, lastJumpT, diffMult;
-let activeChar, charData;
-let rows;           // array of row objects, rows[0] = highest idx (furthest)
-let cameraPY;       // camera: lerps to playerRow * TILE
-let cameraTarget;
-let player;         // player object
-let particles;      // array
-let powerupState;   // { type, timer, ... }
-let pendingRakete;  // integer hops remaining
-let deathFinished;  // guard flag
-let prevHighscore;  // saved before score update
-let eventTimer;     // timer for special zone events
-let eventActive;    // { type, timer, msg }
-let waterFallTimer; // time standing on water with no log
-let overlayMsg;     // { text, t, maxT }
-let scorePopups;    // array of { text, x, y, t, maxT }
-let zoneBanner;     // { text, t, maxT }
+  { id:'garden',   name:'Englischer Garten',
+    bg:'#1b4332', bg2:'#2d6a4f', road:'#52796f', safe:'#52b788', mark:'#95d5b2',
+    rows:20, smin:1.5, smax:3.5, special:'naked',
+    pattern:['safe','bike','jogger','safe','bike','jogger','safe','bike','jogger',
+              'safe','bike','jogger','safe','surfer','safe','jogger','bike','safe','jogger','safe'] },
 
-// ============================================================
-// ROW GENERATION
-// ============================================================
-const ROW_ZONE_LEN = 20; // rows per zone before looping
+  { id:'ubahn',    name:'U-Bahn Schacht ★',
+    bg:'#121212', bg2:'#1a1a1a', road:'#1e1e1e', safe:'#2a2a2a', mark:'#ff6f00',
+    rows:15, smin:3, smax:9, special:null, bonus:2, dark:true,
+    pattern:['platform','subway','subway','subway','platform','subway','subway',
+              'platform','subway','subway','subway','platform','subway','subway','platform'] },
+];
 
-function getZoneForRow(rowIdx) {
-  // row 0 = start. Each 20 rows = 1 zone, cycling 0-5
-  return Math.floor((rowIdx / ROW_ZONE_LEN) % ZONES.length);
-}
+const ZONE_TOTAL = ZONES.reduce((a,z)=>a+z.rows,0);
 
-function pickRowType(rowIdx, zoneIdx) {
-  const z = ZONES[zoneIdx];
-  // Force grass at start
-  if (rowIdx < 3) return 'grass';
-  // Cycle through zone's row types
-  const types = z.rowTypes;
-  return types[rowIdx % types.length];
-}
+const PHRASES = ['Oida!','Servus!','Schau ned so!','Warum tust du dir das an?',
+  'Typisch München!','Des is ned wahr!','Geh weida!','Mia san mia!',
+  'I mog ned mehr!','Heast!','Passt scho!','Ned schlecht Herr Specht!'];
 
-function randomBetween(a, b) { return a + Math.random() * (b - a); }
-function randInt(a, b) { return Math.floor(randomBetween(a, b + 1)); }
+const POW_ICONS = { shield:'🛡', slow:'⏱', rocket:'🚀', drunk:'🍺' };
 
-function generateRow(rowIdx) {
-  const zoneIdx = getZoneForRow(rowIdx);
-  const zone    = ZONES[zoneIdx];
-  const type    = pickRowType(rowIdx, zoneIdx);
-  const row     = { idx: rowIdx, type, zoneIdx, obstacles: [], powerup: null };
-  const speedRange = zone.obstacleSpeeds;
-  const diff    = 1 + (diffMult || 0) * 0.25;
+// ── GAME STATE ─────────────────────────────────────────────
+let gstate = 'MENU';   // MENU | PLAYING | PAUSED | GAMEOVER
+let charIdx = 0;
+let menuBounce = 0;
+let lastTs = 0;
 
-  function rndSpeed() { return randomBetween(speedRange[0], speedRange[1]) * diff; }
-  function rndDir()   { return Math.random() < 0.5 ? 1 : -1; }
+// player object (reset each game)
+let P = {};
+// world
+let lanes = [], nextRow = 0;
+let score = 0, bestRow = 0;
+let combo = 0, comboT = 0, comboMult = 1;
+let particles = [], floats = [];
+let activeP = {};   // {type: timeLeft}
+let evTxt = '', evTxtT = 0;
+// global events
+let gSlowT  = 0;   // police slows all roads
+let gStopT  = 0;   // stau / festzelt stops all
+let gStopTx = '';  // stop event label
 
-  if (type === 'road' || type === 'highway') {
-    const dir   = rndDir();
-    const count = randInt(1, 3);
-    const gap   = W / count;
-    for (let i = 0; i < count; i++) {
-      row.obstacles.push({
-        x: (i * gap + Math.random() * gap * 0.6) % W,
-        w: type === 'highway' ? 80 : randInt(60, 90),
-        h: 36, speed: rndSpeed() * dir, type: 'car',
-      });
-    }
-    // occasional scooter on road
-    if (type === 'road' && Math.random() < 0.3) {
-      row.obstacles.push({
-        x: Math.random() * W, w: 28, h: 24,
-        speed: rndSpeed() * 1.4 * rndDir(), type: 'scooter',
-      });
-    }
-  } else if (type === 'tram') {
-    // tram: obstacle = the danger zone (whole row is hazard on step)
-    row.tramHazard = true;
-  } else if (type === 'water' || type === 'subway') {
-    const count = randInt(1, 3);
-    const gap   = W / count;
-    for (let i = 0; i < count; i++) {
-      const logW = type === 'subway' ? randInt(72, 108) : randInt(80, 140);
-      const sinks = type === 'water' && Math.random() < 0.3;
-      row.obstacles.push({
-        x: (i * gap + Math.random() * gap * 0.5) % (W - logW),
-        w: logW, h: 34, speed: rndSpeed() * rndDir(),
-        type: type === 'subway' ? 'train' : 'log',
-        sinks, sinkTimer: 0, origH: 34,
-      });
-    }
-    // masskrug collectible on water row
-    if (type === 'water' && Math.random() < 0.35) {
-      row.powerup = {
-        x: randInt(1, COLS - 2) * TILE + 8, y: 0, w: 28, h: 36,
-        type: 'masskrug_bonus', collected: false,
-      };
-    }
-  } else if (type === 'crowd') {
-    const count = randInt(2, 4);
-    for (let i = 0; i < count; i++) {
-      row.obstacles.push({
-        x: Math.random() * W, w: 28, h: 36,
-        speed: rndSpeed() * rndDir(), type: 'drunk',
-        phase: Math.random() * Math.PI * 2,
-      });
-    }
-  } else if (type === 'park') {
-    const types2 = ['jogger', 'bike'];
-    const count  = randInt(1, 3);
-    for (let i = 0; i < count; i++) {
-      const t2  = types2[Math.floor(Math.random() * types2.length)];
-      const spd = t2 === 'bike' ? rndSpeed() * 1.3 : rndSpeed();
-      row.obstacles.push({
-        x: Math.random() * W, w: t2 === 'bike' ? 44 : 24, h: 34,
-        speed: spd * rndDir(), type: t2,
-      });
-    }
-  }
-
-  // Spawn power-up on grass rows (not start)
-  if (type === 'grass' && rowIdx > 5) {
-    const baseRate = activeChar && charData.special === 'more_powerups' ? 0.22 : 0.13;
-    if (Math.random() < baseRate) {
-      const puTypes = ['shield', 'zeitlupe', 'rakete', 'masskrug'];
-      row.powerup = {
-        x: randInt(1, COLS - 2) * TILE + 4, y: 0, w: 40, h: 40,
-        type: puTypes[Math.floor(Math.random() * puTypes.length)],
-        collected: false,
-        bob: Math.random() * Math.PI * 2,
-      };
-    }
-  }
-
-  return row;
-}
-
-function buildRows() {
-  const topNeeded = playerRow + VIS_ROWS + 6;
-  // rows[0] = highest idx; generate more at front when needed
-  while (!rows.length || rows[0].idx < topNeeded) {
-    const nextIdx = rows.length ? rows[0].idx + 1 : 0;
-    rows.unshift(generateRow(nextIdx));
-  }
-  // prune old rows far behind camera
-  const minKeep = playerRow - 8;
-  while (rows.length > 60 && rows[rows.length - 1].idx < minKeep) {
-    rows.pop();
-  }
-}
-
-function getRow(rowIdx) {
-  return rows.find(r => r.idx === rowIdx) || null;
-}
-
-// ============================================================
-// PLAYER OBJECT
-// ============================================================
-function makePlayer() {
-  return {
-    gridX: Math.floor(COLS / 2),
-    gridY: 0,          // gridY = -(rowIdx); so row 0 = gridY 0, row 5 = gridY -5
-    // pixel positions for smooth tween
-    fromPX: Math.floor(COLS / 2) * TILE + TILE / 2,
-    toPX:   Math.floor(COLS / 2) * TILE + TILE / 2,
-    fromPY: PSY,
-    toPY:   PSY,
-    px:     Math.floor(COLS / 2) * TILE + TILE / 2,
-    py:     PSY,
-    moving: false,
-    moveT:  0,        // 0..1
-    facing: 0,        // angle in radians
-    // death
-    dead: false, deathT: 0,
-    scaleX: 1, scaleY: 1,
-    // phase special
-    phaseUsed: false,
+// ── INIT GAME ──────────────────────────────────────────────
+function initGame(){
+  const ch = CHARS[charIdx];
+  P = {
+    row:2, col:3,
+    px: 3*TILE + TILE/2,  // visual X
+    py: PLAYER_SY,        // visual Y
+    spx:3*TILE + TILE/2,  // start X for anim
+    spy:PLAYER_SY,
+    tpx:3*TILE + TILE/2,  // target X
+    tpy:PLAYER_SY,
+    mt:0, moving:false,   // move timer 0-1
+    alive:true, deathT:0, deathType:'squish',
+    shield:false,
+    ghostLeft: ch.ghost ? 1 : 0,
+    frozen:false, frozenT:0,
+    blush:false,  blushT:0,
+    drunk:false,  drunkA:0,
+    onPlat:null, platOX:0, // water platform tracking
   };
+  lanes=[]; nextRow=0;
+  score=0; bestRow=0;
+  combo=0; comboT=0; comboMult=1;
+  particles=[]; floats=[];
+  activeP={};
+  evTxt=''; evTxtT=0;
+  gSlowT=0; gStopT=0; gStopTx='';
+
+  for(let i=0;i<28;i++) spawnLane();
+  gstate='PLAYING';
 }
 
-// ============================================================
-// SMOOTH MOVEMENT
-// ============================================================
-function easeInOut(t) { return t < 0.5 ? 2*t*t : -1+(4-2*t)*t; }
+// ── LANE / OBSTACLE GENERATION ─────────────────────────────
+const SAFE_SET = new Set(['safe','shore','divider','platform']);
 
-function rowScreenTopSmooth(rowIdx) {
-  // cameraPY tracks playerRow * TILE (lerped each frame)
-  return PSY + cameraPY - rowIdx * TILE;
+function getZoneRow(row){
+  if(row<3) return {zone:null, ltype:'safe'};
+  let r=(row-3)%ZONE_TOTAL, cum=0;
+  for(const z of ZONES){
+    if(r<cum+z.rows){
+      return {zone:z, ltype:z.pattern[(r-cum)%z.pattern.length]};
+    }
+    cum+=z.rows;
+  }
+  return {zone:ZONES[0], ltype:'safe'};
 }
 
-function playerCenterX() { return player.px; }
-function playerCenterY() { return player.py; }
-
-let inputQueue = null;
-
-function tryMove(dx, dy) {
-  if (player.dead) return;
-  if (player.moving) { inputQueue = { dx, dy }; return; }
-
-  // Maßkrug drunk: random dx offset
-  if (powerupState.type === 'masskrug') {
-    const drift = (Math.random() < 0.5 ? -1 : 1);
-    dx = dx !== 0 ? dx : (dy !== 0 ? drift : dx);
+function spawnLane(){
+  const id   = nextRow++;
+  const {zone, ltype} = getZoneRow(id);
+  const ch   = CHARS[charIdx];
+  const diff = 1 + Math.floor(id/ZONE_TOTAL)*0.28;
+  const isSafe  = SAFE_SET.has(ltype);
+  const isWater = ltype==='water';
+  const dir  = Math.random()<.5 ? 1 : -1;
+  let speed  = 0;
+  if(zone && !isSafe){
+    speed = (zone.smin + Math.random()*(zone.smax-zone.smin)) * diff;
+    if(ch.hard) speed *= 1.4;
   }
 
-  const nx = player.gridX + dx;
-  const ny = player.gridY + dy;
-  const nRowIdx = -ny;
+  const lane = {
+    id, ltype, zone,
+    isSafe, isWater,
+    dir, speed,
+    color: isSafe ? (zone ? zone.safe : '#4a6741') : (zone ? zone.road : '#333'),
+    obs:[],
+    powup: null,
+    scored: false,
+    bonus: zone?.bonus||1,
+    night: zone?.night||false,
+    dark:  zone?.dark||false,
+    tram:  ltype==='tram',
+  };
 
-  // Bounds check X
-  if (nx < 0 || nx >= COLS) return;
+  if(!isSafe) lane.obs = genObs(ltype, zone, dir, speed, diff);
 
-  // Can't go backwards past start
-  if (nRowIdx < 0) return;
+  // powerup on safe lanes
+  if(isSafe && zone && Math.random() < 0.13*ch.powRate)
+    lane.powup = { col:rngI(0,COLS-1), type:randPow(), got:false };
 
-  // Water row check: must land on a log/train
-  const targetRow = getRow(nRowIdx);
-  if (targetRow && (targetRow.type === 'water' || targetRow.type === 'subway')) {
-    // Allow move; standing check happens each frame
-  }
-
-  executeMove(nx, ny, dx, dy);
+  lanes.push(lane);
 }
 
-function executeMove(nx, ny, dx, dy) {
-  player.fromPX = player.px;
-  player.fromPY = player.py;
-  player.toPX   = nx * TILE + TILE / 2;
-  player.toPY   = PSY; // always same screen Y
-  player.gridX  = nx;
-  player.gridY  = ny;
-  player.moving = true;
-  player.moveT  = 0;
-  // facing direction
-  if (dx > 0) player.facing = Math.PI / 2;
-  else if (dx < 0) player.facing = -Math.PI / 2;
-  else if (dy < 0) player.facing = 0;   // forward (up screen = higher row)
-  else if (dy > 0) player.facing = Math.PI; // backward
+function genObs(ltype, zone, dir, speed, diff){
+  const obs=[];
+  if(ltype==='water'){
+    let x = dir===1 ? rng(-TILE*5,-TILE) : rng(W+TILE,W+TILE*6);
+    const end = dir===1 ? W+TILE*6 : -TILE*6;
+    while(dir===1 ? x<end : x>end){
+      const t=Math.random();
+      let type='log', w=rng(TILE*1.6,TILE*3.2);
+      if(t>.5&&t<.8){type='mattress';w=rng(TILE*1.1,TILE*2);}
+      else if(t>=.8){type='sinking';w=rng(TILE*1.1,TILE*2);}
+      obs.push({type,x,w,h:TILE*.6,sinkT:0});
+      x += (w+rng(TILE*.5,TILE*2.2)) * (dir===1?1:-1);
+    }
+    if(zone?.special==='bier' && Math.random()<.15)
+      obs.push({type:'bierkrug',x:rng(TILE,W-TILE),w:TILE*.75,h:TILE*.75});
+  }
+  else if(ltype==='road'||ltype==='highway'){
+    const n=rngI(2,5), sp=W/n;
+    for(let i=0;i<n;i++){
+      const x = dir===1 ? -(sp*(i+1)+rng(0,sp*.5)) : W+sp*i+rng(0,sp*.5);
+      const isPolice = zone?.special==='police' && Math.random()<.08;
+      const type = isPolice?'police': ltype==='highway'?'fast_car':pickCar();
+      const w = isPolice?TILE*1.6 : rng(TILE*1.2,TILE*2);
+      obs.push({type,x,w,h:TILE*.65,isPolice});
+    }
+  }
+  else if(ltype==='tram'){
+    obs.push({type:'tram',x:dir===1?-TILE*3:W+TILE,w:TILE*2.5,h:TILE*.8});
+  }
+  else if(ltype==='festival'){
+    const n=rngI(2,4);
+    for(let i=0;i<n;i++)
+      obs.push({type:'drunk',x:rng(0,W),w:TILE*.55,h:TILE*.8,
+                phase:Math.random()*Math.PI*2, amp:rng(10,30), baseX:rng(0,W)});
+  }
+  else if(ltype==='bike'){
+    const n=rngI(2,4), sp=W/n;
+    for(let i=0;i<n;i++)
+      obs.push({type:'cyclist',x:dir===1?-(sp*(i+1)):W+sp*i,w:TILE*1.05,h:TILE*.7});
+  }
+  else if(ltype==='jogger'){
+    const n=rngI(2,5), sp=W/n;
+    for(let i=0;i<n;i++)
+      obs.push({type:'jogger',x:dir===1?-(sp*(i+1)):W+sp*i,w:TILE*.55,h:TILE*.82,
+                anim:Math.random()*Math.PI*2});
+  }
+  else if(ltype==='surfer'){
+    obs.push({type:'surfer',x:rng(W*.2,W*.7),w:TILE*.65,h:TILE*.85});
+    if(zone?.special==='naked'&&Math.random()<.2)
+      obs.push({type:'naked',x:rng(TILE,W-TILE*2),w:TILE*.45,h:TILE*.9,done:false});
+  }
+  else if(ltype==='subway'){
+    const n=rngI(1,2);
+    for(let i=0;i<n;i++)
+      obs.push({type:'ubahn',x:dir===1?-TILE*(4+i*6):W+TILE*(i*6),w:TILE*3.5,h:TILE*.82});
+  }
+  return obs;
+}
 
-  emitJumpParticles();
-  sndJump();
+function pickCar(){ return ['car_b','car_r','car_y','car_g','car_w'][rngI(0,4)]; }
+function randPow(){
+  const r=Math.random();
+  return r<.3?'shield':r<.6?'slow':r<.8?'rocket':'drunk';
+}
 
-  // Update score when moving forward
-  if (dy < 0) {
-    const nRowIdx = -ny;
-    if (nRowIdx > maxRow) {
-      const zIdx = getZoneForRow(nRowIdx);
-      const prevZoneMax = getZoneForRow(maxRow);
-      maxRow = nRowIdx;
-      playerRow = maxRow;
+// ── INPUT ──────────────────────────────────────────────────
+const KEYS = {};
+addEventListener('keydown', e=>{
+  KEYS[e.code]=true;
+  if(gstate==='PLAYING' && !P.moving){
+    if(e.code==='ArrowUp'||e.code==='KeyW')    tryMove(1,0);
+    if(e.code==='ArrowDown'||e.code==='KeyS')  tryMove(-1,0);
+    if(e.code==='ArrowLeft'||e.code==='KeyA')  tryMove(0,-1);
+    if(e.code==='ArrowRight'||e.code==='KeyD') tryMove(0,1);
+  }
+  if((e.code==='Escape'||e.code==='KeyP')&&gstate==='PLAYING')  gstate='PAUSED';
+  else if((e.code==='Escape'||e.code==='KeyP')&&gstate==='PAUSED') gstate='PLAYING';
+  if(gstate==='GAMEOVER'&&(e.code==='Enter'||e.code==='Space')) initGame();
+  if(gstate==='MENU'){
+    if(e.code==='ArrowLeft')  { charIdx=(charIdx-1+CHARS.length)%CHARS.length; }
+    if(e.code==='ArrowRight') { charIdx=(charIdx+1)%CHARS.length; }
+    if(e.code==='Enter'||e.code==='Space') startIfUnlocked();
+  }
+  e.preventDefault();
+});
 
-      // Zone transition
-      if (zIdx !== prevZoneMax && nRowIdx > 0) {
-        zoneBanner = { text: ZONES[zIdx].name, t: 0, maxT: 2800 };
-        diffMult = Math.floor(nRowIdx / (ROW_ZONE_LEN * ZONES.length));
-      }
+// Touch / swipe
+let tx0=0,ty0=0;
+canvas.addEventListener('touchstart',e=>{ tx0=e.touches[0].clientX; ty0=e.touches[0].clientY; },{passive:true});
+canvas.addEventListener('touchend',e=>{
+  const dx=e.changedTouches[0].clientX-tx0;
+  const dy=e.changedTouches[0].clientY-ty0;
+  const adx=Math.abs(dx), ady=Math.abs(dy);
+  if(adx<10&&ady<10){ // tap
+    if(gstate==='MENU') startIfUnlocked();
+    if(gstate==='GAMEOVER') initGame();
+    if(gstate==='PAUSED')   gstate='PLAYING';
+    return;
+  }
+  if(gstate==='MENU'){
+    if(adx>ady){ charIdx=dx<0?(charIdx+1)%CHARS.length:(charIdx-1+CHARS.length)%CHARS.length; }
+    else if(dy<0) startIfUnlocked();
+    return;
+  }
+  if(gstate==='PLAYING'&&!P.moving){
+    if(adx>ady){ dx<0 ? tryMove(0,-1) : tryMove(0,1); }
+    else        { dy<0 ? tryMove(1,0)  : tryMove(-1,0); }
+  }
+},{passive:true});
 
-      // Combo
-      const now = performance.now();
-      if (now - lastJumpT < 1500) {
-        combo++;
-        if (combo >= 2) sndCombo();
+// Button clicks (game over screen)
+canvas.addEventListener('click',e=>{
+  if(gstate!=='GAMEOVER') return;
+  const rect=canvas.getBoundingClientRect();
+  const s=canvas.width/rect.width;
+  const cx=(e.clientX-rect.left)*s;
+  const cy=(e.clientY-rect.top)*s;
+  // NOCHMAL button  ~(W/2, H*0.72)
+  if(cx>W/2-90&&cx<W/2+90&&cy>H*.68&&cy<H*.76) initGame();
+  // CHARAKTER button ~(W/2, H*0.82)
+  if(cx>W/2-110&&cx<W/2+110&&cy>H*.78&&cy<H*.86){ gstate='MENU'; }
+});
+
+function startIfUnlocked(){
+  if(isUnlocked(CHARS[charIdx])) initGame();
+}
+function isUnlocked(ch){
+  if(!ch.unlockReq) return true;
+  const r=ch.unlockReq;
+  if(r.type==='score')   return (sv.hi[r.ch]||0)>=r.n;
+  if(r.type==='special') return (sv[r.key]||0)>=r.n;
+  return false;
+}
+
+// ── MOVEMENT ───────────────────────────────────────────────
+function tryMove(dr, dc){
+  if(!P.alive||P.frozen||P.moving) return;
+  const nr=P.row+dr, nc=P.col+dc;
+  if(nc<0||nc>=COLS||nr<0) return;
+
+  // Rocket: 5 steps forward
+  if(dr>0 && activeP.rocket){
+    for(let i=0;i<4;i++){
+      P.row++;
+      score += comboMult * CHARS[charIdx].scoreMult;
+    }
+    delete activeP.rocket;
+  }
+
+  const spx=P.px, spy=P.py;
+  P.row=nr; P.col=nc;
+  P.spx=spx;
+  P.spy=PLAYER_SY + dr*TILE; // start pos in new camera space
+  P.tpx=nc*TILE+TILE/2;
+  P.tpy=PLAYER_SY;
+  P.mt=0; P.moving=true;
+  P.onPlat=null;
+
+  if(dr>0){
+    combo++; comboT=1.5;
+    comboMult=Math.min(1+Math.floor(combo/3),4);
+    score += comboMult * CHARS[charIdx].scoreMult;
+    bestRow=Math.max(bestRow,P.row);
+    if(Math.random()<.12) showFloat(PHRASES[rngI(0,PHRASES.length-1)],'#ffd700',P.px,P.py-20);
+  } else {
+    combo=0; comboT=0; comboMult=1;
+  }
+}
+
+// ── UPDATE ─────────────────────────────────────────────────
+function update(dt){
+  if(!P.alive){ P.deathT+=dt; return; }
+
+  // timers
+  const slow = !!activeP.slow;
+  const adt  = dt * (slow ? .35 : 1);
+
+  if(P.frozen){ P.frozenT-=dt; if(P.frozenT<=0){ P.frozen=false; } }
+  if(P.blush){  P.blushT-=dt;  if(P.blushT<=0)  P.blush=false; }
+  if(P.drunk){
+    P.drunkA = Math.sin(Date.now()*.003)*.22;
+    if(!activeP.drunk) P.drunk=false;
+  }
+  if(evTxtT>0) evTxtT-=dt;
+  if(comboT>0){ comboT-=dt; if(comboT<=0){ combo=0; comboMult=1; } }
+  if(gSlowT>0) gSlowT-=dt;
+  if(gStopT>0) gStopT-=dt;
+  for(const k in activeP){ activeP[k]-=dt; if(activeP[k]<=0){ delete activeP[k]; if(k==='shield') P.shield=false; if(k==='drunk') P.drunk=false; } }
+
+  // move animation
+  if(P.moving){
+    P.mt = Math.min(P.mt + dt*7*CHARS[charIdx].speed, 1);
+    const e1 = ease(P.mt);
+    P.px = lerp(P.spx, P.tpx, e1);
+    const baseY = lerp(P.spy, P.tpy, e1);
+    const arc   = -TILE*.6 * Math.sin(P.mt*Math.PI);
+    P.py = baseY + arc;
+    if(P.mt>=1){
+      P.moving=false;
+      P.px=P.tpx; P.py=P.tpy;
+      onLanded();
+    }
+  }
+
+  // obstacle movement
+  const laneTimeScale = gStopT>0 ? 0 : (gSlowT>0 ? .35 : 1);
+  for(const lane of lanes){
+    if(lane.isSafe) continue;
+    const spd = lane.speed * adt * laneTimeScale;
+    for(const o of lane.obs){
+      if(o.type==='drunk'){
+        o.phase += adt*1.2;
+        o.x = o.baseX + Math.sin(o.phase)*o.amp;
+        // slowly drift in lane direction
+        o.baseX += lane.dir*lane.speed*.3*adt;
+        if(lane.dir===1&&o.baseX>W+TILE*2) o.baseX=-TILE;
+        if(lane.dir===-1&&o.baseX<-TILE*2) o.baseX=W+TILE;
       } else {
-        combo = 1;
+        o.x += lane.dir * spd;
+        // sinking mattress
+        if(o.type==='sinking' && P.onPlat===o) o.sinkT+=dt;
+        // wrap
+        if(lane.dir===1&&o.x>W+o.w+TILE)  o.x=-(o.w+rng(TILE*.5,TILE*2));
+        if(lane.dir===-1&&o.x<-(o.w+TILE)) o.x=W+rng(TILE*.5,TILE*2);
       }
-      lastJumpT = now;
+      if(o.type==='jogger'||o.type==='cyclist') o.anim=(o.anim||0)+adt*5;
+    }
+    lane.obs = lane.obs.filter(o=>o.type!=='bierkrug'||!o.collected);
+  }
 
-      const comboM = combo >= 2 ? Math.min(1 + (combo - 1) * 0.5, 4.0) : 1;
-      const zoneB  = zIdx === 5 ? 2 : 1; // Zone 6 double points
-      const darkB  = charData && charData.special === 'double_points' ? 2 : 1;
-      const drunkB = powerupState.type === 'masskrug' ? 2 : 1;
-      const newScore = Math.floor(nRowIdx * zoneB * darkB * drunkB * comboM);
-      if (newScore > score) {
-        const gained = newScore - score;
-        score = newScore;
-        addScorePopup('+' + gained, nx * TILE + TILE / 2, PSY - 30);
-      }
-      updateHUD();
+  // water drift
+  if(!P.moving && P.alive){
+    const lane=getLane(P.row);
+    if(lane&&lane.isWater){
+      const plat=findPlat(lane);
+      if(!plat){ die('splash'); return; }
+      P.onPlat=plat;
+      // drift
+      const drift = lane.dir*lane.speed*adt*laneTimeScale;
+      P.platOX += drift;
+      P.px = P.onPlat.x + P.platOX;
+      P.col = clamp(Math.round((P.px-TILE/2)/TILE),0,COLS-1);
+      if(P.px<-TILE/2||P.px>W+TILE/2){ die('splash'); return; }
+      // sinking
+      if(plat.type==='sinking'&&plat.sinkT>2.5){ die('splash'); return; }
     }
   }
 
-  buildRows();
-  scheduleRakete();
-}
+  // continuous collision (while standing still on road)
+  if(!P.moving && P.alive) checkCollision();
 
-function scheduleRakete() {
-  if (pendingRakete > 0) {
-    pendingRakete--;
-    setTimeout(() => {
-      if (!player.dead && SCREEN === 'playing') {
-        tryMove(0, -1);
-      }
-    }, MOVE_MS + 20);
-  }
-}
+  // collect powerups
+  if(!P.moving) collectPow();
 
-// ============================================================
-// SCORE POPUPS
-// ============================================================
-function addScorePopup(text, x, y) {
-  scorePopups.push({ text, x, y: y, t: 0, maxT: 1000 });
-}
-
-// ============================================================
-// PARTICLES
-// ============================================================
-function emitJumpParticles() {
-  for (let i = 0; i < 5; i++) {
-    const angle = Math.random() * Math.PI * 2;
-    const spd   = 1.5 + Math.random() * 2;
-    particles.push({
-      x: player.px, y: player.py,
-      vx: Math.cos(angle) * spd, vy: Math.sin(angle) * spd,
-      life: 0, maxLife: 300 + Math.random() * 200,
-      r: 3 + Math.random() * 3,
-      color: '#7cf0ab',
-    });
-  }
-}
-
-function emitDeathParticles() {
-  for (let i = 0; i < 14; i++) {
-    const angle = Math.random() * Math.PI * 2;
-    const spd   = 2 + Math.random() * 4;
-    particles.push({
-      x: player.px, y: player.py,
-      vx: Math.cos(angle) * spd, vy: Math.sin(angle) * spd,
-      life: 0, maxLife: 600 + Math.random() * 400,
-      r: 4 + Math.random() * 5,
-      color: '#ff7777',
-    });
-  }
-}
-
-// ============================================================
-// DEATH
-// ============================================================
-function diePlayer() {
-  if (player.dead) return;
-  player.dead = true;
-  deathFinished = false;
-  emitDeathParticles();
-  sndDie();
-
-  // Increment zero-death counter for Geist-Nico Easter Egg
-  if (score === 0) {
-    DATA.czDeaths = (DATA.czDeaths || 0) + 1;
-    if (DATA.czDeaths >= 3) {
-      DATA.characters.geist.unlocked = true;
-    }
-  } else {
-    DATA.czDeaths = 0;
-  }
-}
-
-function finishDeath() {
-  // Save highscore
-  const key = activeChar;
-  prevHighscore = DATA.characters[key].highscore;
-  DATA.characters[key].highscore = Math.max(DATA.characters[key].highscore, score);
-
-  // Unlock characters based on Nico highscore
-  const nicoHs = DATA.characters.nico.highscore;
-  CHAR_KEYS.forEach(k => {
-    const c = CHARS[k];
-    if (c.unlock >= 0 && nicoHs >= c.unlock) {
-      DATA.characters[k].unlocked = true;
-    }
+  // particles
+  particles = particles.filter(p=>{
+    p.x+=p.vx*dt; p.y+=p.vy*dt; p.vy+=300*dt; p.life-=dt;
+    return p.life>0;
   });
+  floats = floats.filter(f=>{ f.y-=30*dt; f.life-=dt; return f.life>0; });
 
-  saveData();
-  SCREEN = 'dead';
+  // spawn more lanes
+  while(nextRow<P.row+30) spawnLane();
+  // trim old lanes
+  lanes = lanes.filter(l=>getScreenY(l.id)< H+TILE*3);
 }
 
-// ============================================================
-// COLLISION DETECTION
-// ============================================================
-function rectOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
-  return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+function onLanded(){
+  const lane=getLane(P.row);
+  if(!lane) return;
+  // water: find platform
+  if(lane.isWater){
+    const plat=findPlat(lane);
+    if(!plat){ die('splash'); return; }
+    P.onPlat=plat;
+    P.platOX=P.px-plat.x;
+  }
+  // tram
+  if(lane.tram&&!P.frozen){
+    P.frozen=true; P.frozenT=2;
+    showEvt('⚡ Tramschienen!');
+    spawnParticles(P.px,P.py,'#4fc3f7',10);
+  }
+  checkCollision();
+  collectPow();
+  // score lane bonus
+  if(!lane.scored && lane.bonus>1){
+    showFloat('x'+lane.bonus+' BONUS!','#ffd700',P.px,P.py-30);
+    lane.scored=true;
+  }
 }
 
-function checkCollisions(dt) {
-  if (player.dead || player.moving) return;
-
-  const rowIdx = -player.gridY;
-  const row    = getRow(rowIdx);
-  if (!row) return;
-
-  const px    = player.px - TILE * 0.36;
-  const py    = rowScreenTopSmooth(rowIdx) + 4;
-  const pw    = TILE * 0.72;
-  const ph    = TILE * 0.72;
-  const rowTop = rowScreenTopSmooth(rowIdx);
-
-  // Tram row: step = freeze (not death)
-  if (row.tramHazard) {
-    const tFreezeMs = charData && charData.special === 'tram_half' ? 1000 : 2000;
-    if (!player.tramFreeze) {
-      player.tramFreeze = tFreezeMs;
-      showOverlay('⚡ Tramschiene!');
+function checkCollision(){
+  if(!P.alive) return;
+  const lane=getLane(P.row);
+  if(!lane||lane.isSafe) return;
+  const pl=P.px-TILE*.37, pr=P.px+TILE*.37;
+  for(const o of lane.obs){
+    if(o.type==='bierkrug') continue;
+    // special events
+    if(o.isPolice && !o.policeDone){
+      o.policeDone=true;
+      gSlowT=3; showEvt('🚔 Polizei! Alle langsam!');
     }
-    return;
-  }
-
-  // Water / subway: must be on a log/train
-  if (row.type === 'water' || row.type === 'subway') {
-    let onLog = false;
-    for (const o of row.obstacles) {
-      const ox = o.x; const ow = o.w;
-      const oTop = rowTop + (TILE - o.h) / 2;
-      // log width collision (horizontal only, standing on top)
-      if (player.px >= ox && player.px <= ox + ow) {
-        onLog = true;
-        // ride the log
-        if (!player.moving) {
-          const newPxGrid = Math.round((player.px + o.speed * (dt / 16.67)) / TILE);
-          const clamped   = Math.max(0, Math.min(COLS - 1, newPxGrid));
-          if (clamped !== player.gridX && !player.moving) {
-            player.gridX = clamped;
-            player.px    = clamped * TILE + TILE / 2;
-          }
-          // also drift display
-          player.px = Math.max(TILE / 2, Math.min(W - TILE / 2, player.px + o.speed * (dt / 16.67)));
-        }
-      }
+    if(o.type==='naked'&&!o.done){
+      o.done=true;
+      P.blush=true; P.blushT=3;
+      showEvt('😳 Nackter im Englischen Garten!');
+      // speed boost from embarrassment
+      comboMult=Math.min(comboMult+1,4);
+      comboT=3;
     }
-    if (!onLog) {
-      waterFallTimer += dt;
-      if (waterFallTimer > 180) {
-        sndSplash();
-        if (charData.special === 'phase' && !player.phaseUsed) {
-          player.phaseUsed = true;
-          showOverlay('👻 Durch! (Geist-Kraft)');
-        } else {
-          diePlayer();
-        }
-      }
-    } else {
-      waterFallTimer = 0;
-    }
-    return;
-  }
-
-  // Standard obstacles
-  for (const o of row.obstacles) {
-    const ox  = o.x;
-    const oy  = rowTop + (TILE - o.h) / 2;
-    if (rectOverlap(px, py, pw, ph, ox, oy, o.w, o.h)) {
-      if (powerupState.type === 'shield') {
-        powerupState = { type: null };
-        showOverlay('🛡️ Schild hält!');
-        return;
-      }
-      if (charData.special === 'phase' && !player.phaseUsed) {
-        player.phaseUsed = true;
-        showOverlay('👻 Durch! (Geist-Kraft)');
-        return;
-      }
-      sndCar();
-      diePlayer();
+    const ol=o.x+4, or_=o.x+o.w-4;
+    if(pr>ol&&pl<or_){
+      // tram freeze already handled in onLanded, skip kill
+      if(lane.tram) continue;
+      if(P.shield){ P.shield=false; delete activeP.shield; showFloat('SHIELD!','#4fc3f7',P.px,P.py-25); spawnParticles(P.px,P.py,'#4fc3f7',8); return; }
+      if(P.ghostLeft>0){ P.ghostLeft--; showFloat('GEIST!','#81d4fa',P.px,P.py-25); return; }
+      // Boris stau resistance
+      if(CHARS[charIdx].stauResist && gStopT>0) continue;
+      die('squish');
       return;
     }
   }
+}
 
-  // Collect power-up
-  if (row.powerup && !row.powerup.collected) {
-    const pu = row.powerup;
-    const puX = pu.x; const puY = rowTop + 4;
-    if (rectOverlap(px, py, pw, ph, puX, puY, pu.w, pu.h)) {
-      pu.collected = true;
-      collectPowerup(pu.type);
+function findPlat(lane){
+  const pl=P.px-TILE*.3, pr=P.px+TILE*.3;
+  for(const o of lane.obs){
+    if(o.type==='bierkrug') continue;
+    if(pr>o.x+6&&pl<o.x+o.w-6) return o;
+  }
+  return null;
+}
+
+function collectPow(){
+  const lane=getLane(P.row);
+  if(!lane||!lane.powup||lane.powup.got) return;
+  if(Math.abs(P.col-lane.powup.col)>0) return;
+  const pw=lane.powup;
+  pw.got=true;
+  applyPow(pw.type);
+  showFloat(POW_ICONS[pw.type]+' '+pw.type.toUpperCase(),'#fff',P.px,P.py-30);
+  spawnParticles(P.px,P.py,'#ffd700',12);
+  playSound('powerup');
+}
+
+// Collect beer krug on water
+function tryBierKrug(lane){
+  for(const o of lane.obs){
+    if(o.type!=='bierkrug'||o.collected) continue;
+    const ol=o.x, or_=o.x+o.w;
+    if(P.px>ol-10&&P.px<or_+10){
+      o.collected=true;
+      score+=5;
+      showEvt('🍺 Prost Nico! +5');
+      spawnParticles(o.x+o.w/2, getScreenY(lane.id)+TILE/2,'#ffd700',14);
     }
   }
 }
 
-// ============================================================
-// POWER-UPS
-// ============================================================
-function collectPowerup(type) {
-  sndPowerup();
-  if (type === 'masskrug_bonus') {
-    // Isar collectible: just +50 points
-    score += 50;
-    addScorePopup('+50 Prost!', player.px, player.py - 30);
-    showOverlay('🍺 Prost Nico!');
-    return;
+function applyPow(type){
+  if(type==='shield'){ P.shield=true; activeP.shield=8; }
+  else if(type==='slow')   activeP.slow=4;
+  else if(type==='rocket') activeP.rocket=1;
+  else if(type==='drunk'){  P.drunk=true; activeP.drunk=10; }
+}
+
+// ── DEATH ──────────────────────────────────────────────────
+function die(type){
+  if(!P.alive) return;
+  P.alive=false;
+  P.deathT=0;
+  P.deathType=type;
+  gstate='GAMEOVER';
+  playSound('death');
+  spawnParticles(P.px, P.py, type==='splash'?'#4fc3f7':'#ff5722', 20);
+
+  // save highscore
+  const ch=CHARS[charIdx];
+  const cur=sv.hi[ch.id]||0;
+  if(score>cur) sv.hi[ch.id]=score;
+
+  // zero-death streak for geist easter egg
+  if(score===0){ sv.zds=(sv.zds||0)+1; } else { sv.zds=0; }
+
+  // unlock check
+  for(const c of CHARS){
+    if(!sv.ul[c.id] && isUnlocked(c)) sv.ul[c.id]=1;
   }
-  if (type === 'rakete') {
-    pendingRakete = 5;
-    showOverlay('🚀 Rakete!');
-    return;
-  }
-  powerupState = { type, timer: type === 'zeitlupe' ? 4000 : type === 'masskrug' ? 10000 : 0 };
-  const labels = { shield:'🛡️ Schild!', zeitlupe:'⏱️ Zeitlupe!', masskrug:'🍺 Maßkrug!' };
-  showOverlay(labels[type] || type);
+  persist();
 }
 
-// ============================================================
-// OVERLAY MESSAGES
-// ============================================================
-const WITZE = ['Oida!','Servus!','Schau ned so!','Warum tust du dir das an?','Typisch München','Des is ned wahr','I glaub i spinn!','Griaß Gott!','Na sowas!'];
-
-function showOverlay(text) {
-  overlayMsg = { text, t: 0, maxT: 1500 };
+// ── PARTICLES / FLOATS ─────────────────────────────────────
+function spawnParticles(x,y,color,n){
+  for(let i=0;i<n;i++)
+    particles.push({x,y,vx:rng(-150,150),vy:rng(-220,-60),color,life:rng(.4,.9),size:rng(3,7)});
 }
-function showRandomWitz() {
-  showOverlay(WITZE[Math.floor(Math.random() * WITZE.length)]);
-}
+function showFloat(txt,color,x,y){ floats.push({txt,color,x:x||W/2,y:y||H/2,life:1.5}); }
+function showEvt(txt){ evTxt=txt; evTxtT=2.5; }
 
-// ============================================================
-// ZONE SPECIAL EVENTS
-// ============================================================
-function triggerZoneEvent(zoneIdx) {
-  const events = [
-    { type:'police',  msg:'🚔 Polizei! Alle bremsen!', duration:2000 },
-    { type:'festzelt',msg:'🍺 Feierabend!',             duration:3000 },
-    { type:'stau',    msg:'🙄 Typisch München – Stau!', duration:2500 },
-    { type:'naked',   msg:'👀 Ein nackter Typ!!',       duration:2000 },
-    { type:'none',    msg:'',                           duration:0    },
-  ];
-  // Zone-appropriate events
-  const picks = [0, 0, 1, 2, 3, 0];  // indexed by zoneIdx
-  const ev = events[picks[zoneIdx] || 0];
-  if (!ev || ev.type === 'none') return;
-  eventActive = { type: ev.type, timer: ev.duration, msg: ev.msg };
-  showOverlay(ev.msg);
-  if (ev.type === 'naked' && charData) {
-    // Speed boost from embarrassment
-    setTimeout(() => {
-      if (!player.dead && SCREEN === 'playing') {
-        pendingRakete = 2;
-      }
-    }, 800);
+// ── CAMERA ─────────────────────────────────────────────────
+function getScreenY(id){ return PLAYER_SY - (id - P.row)*TILE; }
+function getLane(id){ return lanes.find(l=>l.id===id)||null; }
+
+// ── RENDER ─────────────────────────────────────────────────
+function render(){
+  ctx.clearRect(0,0,W,H);
+  if(gstate==='MENU'){     renderMenu(); return; }
+  if(gstate==='PLAYING'||gstate==='PAUSED'||gstate==='GAMEOVER'){
+    renderWorld();
+    renderUI();
+    if(gstate==='PAUSED')   renderPause();
+    if(gstate==='GAMEOVER') renderGameOver();
   }
 }
 
-// ============================================================
-// UPDATE
-// ============================================================
-let lastT = 0;
+// ── WORLD ──────────────────────────────────────────────────
+function renderWorld(){
+  // Sky / bg gradient
+  const zone = getLane(P.row)?.zone || ZONES[0];
+  const grad=ctx.createLinearGradient(0,0,0,H);
+  grad.addColorStop(0,zone?.bg||'#1a1a2e');
+  grad.addColorStop(1,zone?.bg2||'#0f3460');
+  ctx.fillStyle=grad;
+  ctx.fillRect(0,0,W,H);
 
-function update(ts) {
-  if (SCREEN !== 'playing') return;
-  const dt = Math.min(ts - lastT, 50);
-  lastT = ts;
+  // lanes (back to front = high row to low row on screen)
+  const visLanes = lanes.filter(l=>{ const sy=getScreenY(l.id); return sy>-TILE && sy<H+TILE; });
+  visLanes.sort((a,b)=>b.id-a.id);
+  for(const lane of visLanes) renderLane(lane);
 
-  // Tram freeze
-  if (player.tramFreeze > 0) {
-    player.tramFreeze -= dt;
-    return; // frozen
+  // particles
+  for(const p of particles){
+    ctx.globalAlpha=clamp(p.life*2,0,1);
+    ctx.fillStyle=p.color;
+    ctx.beginPath(); ctx.arc(p.x,p.y,p.size,0,Math.PI*2); ctx.fill();
   }
+  ctx.globalAlpha=1;
 
-  // Power-up timers
-  if (powerupState.type === 'zeitlupe' || powerupState.type === 'masskrug') {
-    powerupState.timer -= dt;
-    if (powerupState.timer <= 0) powerupState = { type: null };
+  // player
+  if(P.alive) drawPlayer();
+
+  // floating texts
+  for(const f of floats){
+    ctx.globalAlpha=clamp(f.life,0,1);
+    ctx.fillStyle=f.color;
+    ctx.font='bold 13px "Exo 2"';
+    ctx.textAlign='center';
+    ctx.fillText(f.txt,f.x,f.y);
   }
+  ctx.globalAlpha=1;
 
-  // Event timer
-  if (eventActive) {
-    eventActive.timer -= dt;
-    if (eventActive.timer <= 0) eventActive = null;
+  // event text
+  if(evTxtT>0){
+    const a=Math.min(evTxtT,.5)*2;
+    ctx.globalAlpha=a;
+    ctx.fillStyle='#fff';
+    ctx.font='bold 15px "Exo 2"';
+    ctx.textAlign='center';
+    ctx.fillText(evTxt,W/2,H*.42);
+    ctx.globalAlpha=1;
   }
-
-  // Random zone event trigger (~every 25-40s)
-  eventTimer -= dt;
-  if (eventTimer <= 0) {
-    eventTimer = 25000 + Math.random() * 15000;
-    const zoneIdx = getZoneForRow(-player.gridY);
-    triggerZoneEvent(zoneIdx);
-    showRandomWitz();
-  }
-
-  // Overlay timer
-  if (overlayMsg) {
-    overlayMsg.t += dt;
-    if (overlayMsg.t >= overlayMsg.maxT) overlayMsg = null;
-  }
-
-  // Zone banner timer
-  if (zoneBanner) {
-    zoneBanner.t += dt;
-    if (zoneBanner.t >= zoneBanner.maxT) zoneBanner = null;
-  }
-
-  // Score popup timers
-  scorePopups = scorePopups.filter(p => { p.t += dt; p.y -= 0.3; return p.t < p.maxT; });
-
-  // Smooth movement tween
-  if (player.moving) {
-    player.moveT += dt / MOVE_MS;
-    if (player.moveT >= 1) {
-      player.moveT = 1;
-      player.moving = false;
-      waterFallTimer = 0;
-      // Handle queued input
-      if (inputQueue) {
-        const q = inputQueue; inputQueue = null;
-        tryMove(q.dx, q.dy);
-      }
-    }
-    const t = easeInOut(player.moveT);
-    player.px = player.fromPX + (player.toPX - player.fromPX) * t;
-    // Drunk drift
-    if (powerupState.type === 'masskrug') {
-      player.px += Math.sin(ts * 0.003) * 4;
-      player.px  = Math.max(TILE / 2, Math.min(W - TILE / 2, player.px));
-    }
-  }
-
-  // Camera lerp
-  cameraTarget = playerRow * TILE;
-  cameraPY    += (cameraTarget - cameraPY) * 0.14;
-
-  // Update obstacles
-  const slowFactor = (powerupState.type === 'zeitlupe') ? 0.35 : 1;
-  const eventSlow  = eventActive ? 0.3 : 1;
-  const slow       = eventActive ? eventSlow : slowFactor;
-
-  for (const row of rows) {
-    for (const o of row.obstacles) {
-      o.x += o.speed * slow * (dt / 16.67);
-      // Wrap around
-      if (o.x > W + o.w) o.x = -o.w;
-      if (o.x < -o.w)     o.x = W;
-      // Drunk zigzag
-      if (o.type === 'drunk') {
-        o.x += Math.sin(ts * 0.002 + o.phase) * 1.2;
-      }
-      // Sinking log
-      if (o.sinks && o.sinkTimer !== undefined) {
-        o.sinkTimer += dt;
-        o.h = Math.max(4, o.origH - o.sinkTimer * 0.004);
-      }
-    }
-    // Power-up bobbing
-    if (row.powerup && !row.powerup.collected) {
-      row.powerup.bob = (row.powerup.bob || 0) + dt * 0.003;
-    }
-  }
-
-  // Death animation
-  if (player.dead) {
-    player.deathT += dt;
-    const p = Math.min(player.deathT / 400, 1);
-    player.scaleX = 1 + p * 0.8;
-    player.scaleY = 1 - p * 0.85;
-    if (player.deathT > 620 && !deathFinished) {
-      deathFinished = true;
-      finishDeath();
-    }
-  }
-
-  // Particles
-  particles = particles.filter(p => { p.life += dt; return p.life < p.maxLife; });
-  for (const p of particles) {
-    p.x += p.vx;
-    p.y += p.vy;
-    p.vy += 0.05;
-  }
-
-  // Collision checks
-  if (!player.dead) checkCollisions(dt);
 }
 
-// ============================================================
-// DRAW HELPERS
-// ============================================================
-function drawRoundRect(x, y, w, h, r, fill, stroke) {
-  ctx.beginPath();
-  ctx.roundRect(x, y, w, h, r);
-  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
-  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke(); }
-}
+function renderLane(lane){
+  const sy=getScreenY(lane.id);
+  // background
+  ctx.fillStyle=lane.color;
+  ctx.fillRect(0,sy,W,TILE);
 
-function drawFrog(cx, cy, sz, facing, scaleX, scaleY, charKey, alpha) {
-  ctx.save();
-  ctx.globalAlpha = alpha !== undefined ? alpha : 1;
-  ctx.translate(cx, cy);
-  ctx.rotate(facing);
-  ctx.scale(scaleX || 1, scaleY || 1);
+  // zone-specific decorations
+  if(lane.isWater){
+    // water shimmer
+    ctx.fillStyle='rgba(100,200,255,0.12)';
+    const off=(Date.now()*.0008*lane.dir*lane.speed)%(TILE*2);
+    for(let x=-TILE;x<W+TILE;x+=TILE*2)
+      ctx.fillRect((x+off)%W,sy+TILE*.3,TILE*.8,TILE*.15);
+  }
 
-  // Shadow
-  ctx.beginPath();
-  ctx.ellipse(0, sz * 0.55, sz * 0.5 * (scaleX||1), sz * 0.15, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(0,0,0,0.25)';
-  ctx.fill();
-
-  // Geist-Nico: ghostly look
-  const isGeist = charKey === 'geist';
-  const isDark  = charKey === 'dark';
-
-  // Body
-  const bodyColor = isGeist ? '#b0c8d8' : isDark ? '#222' : '#3db84c';
-  ctx.beginPath();
-  ctx.ellipse(0, 0, sz * 0.46, sz * 0.38, 0, 0, Math.PI * 2);
-  ctx.fillStyle = bodyColor;
-  ctx.fill();
-
-  // Belly
-  ctx.beginPath();
-  ctx.ellipse(0, sz * 0.1, sz * 0.28, sz * 0.22, 0, 0, Math.PI * 2);
-  ctx.fillStyle = isGeist ? '#ddeeff' : isDark ? '#444' : '#a0e87a';
-  ctx.fill();
-
-  // Eyes
-  const eyeColor = isGeist ? '#88aacc' : isDark ? '#ff3333' : '#fff';
-  [-1, 1].forEach(side => {
-    ctx.beginPath();
-    ctx.ellipse(side * sz * 0.22, -sz * 0.16, sz * 0.12, sz * 0.14, 0, 0, Math.PI * 2);
-    ctx.fillStyle = eyeColor;
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(side * sz * 0.22, -sz * 0.16, sz * 0.06, sz * 0.07, 0, 0, Math.PI * 2);
-    ctx.fillStyle = '#111';
-    ctx.fill();
-  });
-
-  // Character-specific accessories
-  if (charKey === 'boris') {
-    // Lederhosen (brown trapezoid on lower body)
-    ctx.fillStyle = '#6b3a10';
-    ctx.beginPath();
-    ctx.moveTo(-sz * 0.3, sz * 0.12);
-    ctx.lineTo(sz * 0.3, sz * 0.12);
-    ctx.lineTo(sz * 0.22, sz * 0.42);
-    ctx.lineTo(-sz * 0.22, sz * 0.42);
-    ctx.closePath(); ctx.fill();
-  } else if (charKey === 'sigi') {
-    // Yellow sunglasses
-    ctx.fillStyle = '#ffd700';
-    [-1, 1].forEach(side => {
-      ctx.fillRect(side * sz * 0.28 - sz * 0.12, -sz * 0.22, sz * 0.24, sz * 0.1);
-    });
-    ctx.fillRect(-sz * 0.04, -sz * 0.22, sz * 0.08, sz * 0.1);
-  } else if (charKey === 'koenig') {
-    // Gold crown
-    ctx.fillStyle = '#ffd700';
-    ctx.beginPath();
-    ctx.moveTo(-sz * 0.25, -sz * 0.34);
-    ctx.lineTo(-sz * 0.25, -sz * 0.54);
-    ctx.lineTo(-sz * 0.1,  -sz * 0.44);
-    ctx.lineTo(0,          -sz * 0.6);
-    ctx.lineTo(sz * 0.1,   -sz * 0.44);
-    ctx.lineTo(sz * 0.25,  -sz * 0.54);
-    ctx.lineTo(sz * 0.25,  -sz * 0.34);
-    ctx.closePath(); ctx.fill();
-  } else if (isDark) {
-    // Gold chain dots
-    for (let i = -2; i <= 2; i++) {
+  if(!lane.isSafe&&!lane.isWater){
+    // road markings
+    const zone=lane.zone;
+    if(zone&&(lane.ltype==='road'||lane.ltype==='highway')){
+      ctx.strokeStyle=zone.mark+'55';
+      ctx.lineWidth=2;
+      ctx.setLineDash([TILE*.4,TILE*.6]);
       ctx.beginPath();
-      ctx.arc(i * sz * 0.1, sz * 0.05, sz * 0.04, 0, Math.PI * 2);
-      ctx.fillStyle = '#ffd700'; ctx.fill();
+      ctx.moveTo(0,sy+TILE/2); ctx.lineTo(W,sy+TILE/2);
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
-  }
-
-  ctx.restore();
-}
-
-function drawObstacle(o, rowTop, zoneIdx) {
-  const zone = ZONES[zoneIdx];
-  const oy   = rowTop + (TILE - o.h) / 2;
-
-  if (o.type === 'car') {
-    // Car body
-    const color = ['#cc3333','#3366cc','#33aa55','#996600','#aa3399'][Math.abs(Math.round(o.x / 40)) % 5];
-    drawRoundRect(o.x, oy, o.w, o.h, 6, color, null);
-    // Windows
-    ctx.fillStyle = 'rgba(180,220,255,0.7)';
-    ctx.fillRect(o.x + 8, oy + 5, o.w * 0.35, o.h * 0.4);
-    ctx.fillRect(o.x + o.w * 0.55, oy + 5, o.w * 0.3, o.h * 0.4);
-    // Wheels
-    ctx.fillStyle = '#222';
-    [o.x + 8, o.x + o.w - 16].forEach(wx => {
-      ctx.beginPath(); ctx.arc(wx + 8, oy + o.h, 6, 0, Math.PI * 2); ctx.fill();
-    });
-    // Night headlights
-    if (zoneIdx === 3) {
-      ctx.beginPath(); ctx.arc(o.speed > 0 ? o.x + o.w - 4 : o.x + 4, oy + o.h/2, 8, 0, Math.PI*2);
-      ctx.fillStyle = 'rgba(255,255,160,0.85)'; ctx.fill();
-    }
-  } else if (o.type === 'scooter') {
-    drawRoundRect(o.x, oy + 8, o.w, o.h - 8, 4, '#888', null);
-    ctx.fillStyle = '#555';
-    ctx.fillRect(o.x + 2, oy, 6, 14);
-  } else if (o.type === 'log' || o.type === 'train') {
-    const c = o.type === 'log' ? '#8b4513' : '#555';
-    const border = o.type === 'log' ? '#5a2d0c' : '#ff7700';
-    drawRoundRect(o.x, oy, o.w, o.h, 5, c, border);
-    if (o.type === 'log') {
-      // Wood grain lines
-      ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 1;
-      for (let i = 1; i < 4; i++) {
-        ctx.beginPath();
-        ctx.moveTo(o.x + o.w * i / 4, oy + 4);
-        ctx.lineTo(o.x + o.w * i / 4, oy + o.h - 4);
-        ctx.stroke();
+    if(lane.ltype==='tram'){
+      // rails
+      ctx.strokeStyle='#888';
+      ctx.lineWidth=3;
+      for(const ry of [sy+TILE*.25,sy+TILE*.75]){
+        ctx.beginPath(); ctx.moveTo(0,ry); ctx.lineTo(W,ry); ctx.stroke();
       }
     }
-  } else if (o.type === 'drunk') {
-    // Drunk person: circle head + body
-    drawRoundRect(o.x, oy + 10, o.w, o.h - 10, 4, '#cc8833', null);
-    ctx.beginPath(); ctx.arc(o.x + o.w/2, oy + 8, 9, 0, Math.PI * 2);
-    ctx.fillStyle = '#e8a84a'; ctx.fill();
-    // Wobbly
-    ctx.fillStyle = 'rgba(255,255,0,0.3)';
-    ctx.beginPath(); ctx.arc(o.x + o.w/2 - 5, oy + 6, 3, 0, Math.PI*2); ctx.fill();
-  } else if (o.type === 'jogger') {
-    drawRoundRect(o.x, oy + 8, o.w, o.h - 8, 4, '#dd4422', null);
-    ctx.beginPath(); ctx.arc(o.x + o.w/2, oy + 6, 7, 0, Math.PI * 2);
-    ctx.fillStyle = '#ffb080'; ctx.fill();
-  } else if (o.type === 'bike') {
-    drawRoundRect(o.x, oy + 10, o.w, o.h - 10, 4, '#4488cc', null);
-    // Wheels
-    ctx.strokeStyle = '#222'; ctx.lineWidth = 2;
-    [o.x + 8, o.x + o.w - 8].forEach(bx => {
-      ctx.beginPath(); ctx.arc(bx, oy + o.h, 9, 0, Math.PI * 2); ctx.stroke();
-    });
-    ctx.beginPath(); ctx.arc(o.x + o.w/2, oy + 6, 5, 0, Math.PI*2);
-    ctx.fillStyle = '#ffb080'; ctx.fill();
+  }
+
+  // obstacles
+  for(const o of lane.obs){
+    if(o.collected) continue;
+    const oy=sy+TILE/2;
+    drawObs(o, o.x, oy, lane);
+  }
+
+  // powerup on lane
+  if(lane.powup&&!lane.powup.got){
+    const px2=lane.powup.col*TILE+TILE/2;
+    drawPowerup(lane.powup.type, px2, sy+TILE/2);
   }
 }
 
-function drawRow(row) {
-  const rowTop = rowScreenTopSmooth(row.idx);
-  if (rowTop > H + TILE || rowTop < -TILE * 2) return;
+function drawObs(o, x, cy, lane){
+  const hw=o.w/2, hh=TILE*.28;
+  ctx.save();
+  ctx.translate(x+hw, cy);
 
-  const zone = ZONES[row.zoneIdx];
-
-  // Row background
-  if (row.type === 'grass') {
-    ctx.fillStyle = zone.bg;
-    ctx.fillRect(0, rowTop, W, TILE);
-    // Grass tufts
-    ctx.fillStyle = 'rgba(80,180,80,0.15)';
-    for (let i = 0; i < 8; i++) {
-      ctx.fillRect(i * (W/8) + 2, rowTop + 4, W/8 - 4, TILE - 8);
-    }
-  } else if (row.type === 'water') {
-    ctx.fillStyle = '#1a6b9a';
-    ctx.fillRect(0, rowTop, W, TILE);
-    // Water shimmer
-    ctx.fillStyle = 'rgba(100,200,255,0.12)';
-    const shimOff = Math.sin(Date.now() * 0.001) * 8;
-    for (let i = 0; i < W; i += 30) {
-      ctx.fillRect(i + shimOff, rowTop + TILE * 0.3, 20, 3);
-    }
-  } else if (row.type === 'subway') {
-    ctx.fillStyle = '#1a1a1a';
-    ctx.fillRect(0, rowTop, W, TILE);
-    ctx.fillStyle = '#ff7700';
-    ctx.fillRect(0, rowTop + TILE - 4, W, 4);
-    ctx.fillRect(0, rowTop, W, 4);
-  } else if (row.type === 'tram') {
-    ctx.fillStyle = zone.road;
-    ctx.fillRect(0, rowTop, W, TILE);
-    // Tram rails
-    ctx.strokeStyle = '#aaa'; ctx.lineWidth = 4;
-    [TILE * 0.25, TILE * 0.75].forEach(ry => {
-      ctx.beginPath(); ctx.moveTo(0, rowTop + ry); ctx.lineTo(W, rowTop + ry); ctx.stroke();
-    });
-    // Tram danger flash
-    if (row.tramHazard) {
-      ctx.fillStyle = 'rgba(255,200,0,0.08)';
-      ctx.fillRect(0, rowTop, W, TILE);
-    }
-  } else {
-    // road / highway / crowd / park
-    ctx.fillStyle = row.type === 'highway' ? '#050510' : zone.road;
-    ctx.fillRect(0, rowTop, W, TILE);
-    // Lane dashes
-    ctx.setLineDash([16, 12]); ctx.strokeStyle = zone.line;
-    ctx.lineWidth = 2; ctx.lineDashOffset = (Date.now() * 0.04) % 28;
-    ctx.beginPath(); ctx.moveTo(0, rowTop + TILE / 2); ctx.lineTo(W, rowTop + TILE / 2); ctx.stroke();
-    ctx.setLineDash([]);
-  }
-
-  // Draw power-up
-  if (row.powerup && !row.powerup.collected) {
-    const pu   = row.powerup;
-    const pDef = POWERUP_DEFS[pu.type] || POWERUP_DEFS['shield'];
-    const bob  = Math.sin((pu.bob || 0)) * 5;
-    const puY  = rowTop + (TILE - pu.h) / 2 + bob;
-    const glow = ctx.createRadialGradient(pu.x + pu.w/2, puY + pu.h/2, 2, pu.x + pu.w/2, puY + pu.h/2, pu.w * 0.8);
-    glow.addColorStop(0, pDef.color);
-    glow.addColorStop(1, 'transparent');
-    ctx.fillStyle = glow;
-    ctx.fillRect(pu.x - 8, puY - 8, pu.w + 16, pu.h + 16);
-    drawRoundRect(pu.x, puY, pu.w, pu.h, 8, pDef.bg, pDef.color);
-    const icons = { shield:'🛡', zeitlupe:'⏱', rakete:'🚀', masskrug:'🍺', masskrug_bonus:'🍺' };
-    ctx.font = `${Math.round(pu.h * 0.6)}px sans-serif`;
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(icons[pu.type] || '?', pu.x + pu.w/2, puY + pu.h/2);
-  }
-
-  // Draw obstacles
-  for (const o of row.obstacles) {
-    drawObstacle(o, rowTop, row.zoneIdx);
-  }
-}
-
-// ============================================================
-// RENDER
-// ============================================================
-function render(ts) {
-  ctx.clearRect(0, 0, W, H);
-
-  if (SCREEN === 'start')   { renderStart(ts); return; }
-  if (SCREEN === 'dead')    { renderDead(ts);  return; }
-
-  // ---- Playing / Paused ----
-  // Zone background
-  const zoneIdx = getZoneForRow(playerRow);
-  const zone    = ZONES[zoneIdx];
-  ctx.fillStyle = zone.bg;
-  ctx.fillRect(0, 0, W, H);
-
-  // Draw rows (back to front)
-  for (let i = rows.length - 1; i >= 0; i--) {
-    drawRow(rows[i]);
-  }
-
-  // Night overlay Zone 4
-  if (zone.darkOverlay) {
-    ctx.fillStyle = 'rgba(0,0,10,0.65)';
-    ctx.fillRect(0, 0, W, H);
-  }
-
-  // Particles (behind player)
-  for (const p of particles) {
-    const alpha = 1 - p.life / p.maxLife;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-    ctx.fillStyle = p.color;
-    ctx.globalAlpha = alpha;
+  if(o.type==='log'){
+    // log body
+    ctx.fillStyle='#5d4037';
+    roundRect(-hw,-hh,o.w,hh*2,6);
     ctx.fill();
-    ctx.globalAlpha = 1;
-  }
-
-  // Player
-  if (!player.dead || player.deathT < 600) {
-    const shield = powerupState.type === 'shield';
-    if (shield) {
-      ctx.save();
-      ctx.shadowBlur    = 16;
-      ctx.shadowColor   = '#4499ff';
-    }
-    const ghostAlpha = charData && charData.special === 'phase' ? 0.65 : 1;
-    drawFrog(player.px, player.py, TILE * 0.44, player.facing, player.scaleX, player.scaleY, activeChar, ghostAlpha);
-    if (shield) ctx.restore();
-  }
-
-  // HUD
-  renderHUD(ts);
-
-  // Paused overlay
-  if (SCREEN === 'paused') renderPaused();
-
-  // Zone banner
-  if (zoneBanner) renderZoneBanner();
-
-  // Overlay message
-  if (overlayMsg) renderOverlay();
-
-  // Score popups
-  renderScorePopups();
-}
-
-function renderHUD(ts) {
-  // Top bar background
-  ctx.fillStyle = 'rgba(0,0,0,0.45)';
-  ctx.fillRect(0, 0, W, 44);
-
-  // Score
-  ctx.fillStyle = '#ffd700';
-  ctx.font = 'bold 18px "Press Start 2P"';
-  ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText(score, 10, 22);
-
-  // Zone name top-right
-  ctx.fillStyle = ZONES[getZoneForRow(playerRow)].accentColor;
-  ctx.font = '9px "Press Start 2P"';
-  ctx.textAlign = 'right';
-  ctx.fillText('Zone ' + (getZoneForRow(playerRow) + 1), W - 10, 22);
-
-  // Combo
-  if (combo >= 2) {
-    ctx.font = '10px "Press Start 2P"';
-    ctx.fillStyle = '#ff9900';
-    ctx.textAlign = 'left';
-    ctx.fillText('🔥 x' + combo.toFixed(1).replace('.0','') + ' combo', 10, 38);
-  }
-
-  // Zone progress bar (thin bar below HUD)
-  const rowInZone = playerRow % ROW_ZONE_LEN;
-  const prog = rowInZone / ROW_ZONE_LEN;
-  ctx.fillStyle = 'rgba(255,255,255,0.1)';
-  ctx.fillRect(0, 43, W, 3);
-  ctx.fillStyle = ZONES[getZoneForRow(playerRow)].accentColor;
-  ctx.fillRect(0, 43, W * prog, 3);
-
-  // Active power-up
-  if (powerupState.type && powerupState.type !== null) {
-    const def = POWERUP_DEFS[powerupState.type];
-    if (def) {
-      ctx.fillStyle = 'rgba(0,0,0,0.5)';
-      ctx.fillRect(W - 110, H - 44, 105, 36);
-      ctx.fillStyle = def.color;
-      ctx.font = '11px "Press Start 2P"';
-      ctx.textAlign = 'right';
-      ctx.fillText(def.label, W - 8, H - 26);
-      if (powerupState.timer > 0) {
-        const ratio = powerupState.timer / (powerupState.type === 'masskrug' ? 10000 : 4000);
-        ctx.fillStyle = def.color;
-        ctx.fillRect(W - 108, H - 12, 100 * ratio, 6);
-        ctx.strokeStyle = 'rgba(255,255,255,0.3)'; ctx.lineWidth = 1;
-        ctx.strokeRect(W - 108, H - 12, 100, 6);
-      }
+    ctx.fillStyle='#795548';
+    roundRect(-hw,-hh*.5,o.w,hh*.8,4);
+    ctx.fill();
+    // bark lines
+    ctx.strokeStyle='#4e342e'; ctx.lineWidth=1.5;
+    for(let i=0;i<5;i++){
+      ctx.beginPath();
+      ctx.moveTo(-hw+o.w*.15*i+4,-hh*.5);
+      ctx.lineTo(-hw+o.w*.15*i+4,hh*.5);
+      ctx.stroke();
     }
   }
-
-  // Tram freeze indicator
-  if (player.tramFreeze > 0) {
-    ctx.fillStyle = 'rgba(255,200,0,0.15)';
-    ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = '#ffe000';
-    ctx.font = 'bold 16px "Press Start 2P"';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('⚡ FREEZE', W/2, H/2);
+  else if(o.type==='mattress'||o.type==='sinking'){
+    const alpha = o.type==='sinking' ? Math.max(0,1-o.sinkT/3) : 1;
+    ctx.globalAlpha=alpha;
+    const sinkOff = o.type==='sinking' ? o.sinkT*4 : 0;
+    ctx.translate(0,sinkOff);
+    const cols=['#e91e63','#ff9800','#9c27b0','#2196f3'];
+    const ci=Math.floor(x/80)%cols.length;
+    ctx.fillStyle=cols[ci];
+    roundRect(-hw,-hh*.7,o.w,hh*1.4,8);
+    ctx.fill();
+    ctx.fillStyle='rgba(255,255,255,.2)';
+    roundRect(-hw+4,-hh*.3,o.w-8,hh*.6,6);
+    ctx.fill();
+    ctx.globalAlpha=1;
   }
-}
+  else if(o.type==='bierkrug'){
+    ctx.fillStyle='#f9a825';
+    roundRect(-14,-20,28,38,4); ctx.fill();
+    ctx.fillStyle='rgba(255,255,255,.3)';
+    roundRect(-10,-16,12,28,4); ctx.fill();
+    ctx.fillStyle='#795548';
+    roundRect(12,-10,8,18,3); ctx.fill();
+    // foam
+    ctx.fillStyle='#fff';
+    ctx.beginPath(); ctx.ellipse(0,-22,14,8,0,0,Math.PI*2); ctx.fill();
+  }
+  else if(o.type.startsWith('car_')||o.type==='fast_car'){
+    const colors={'car_b':'#1565c0','car_r':'#c62828','car_y':'#f57f17',
+                  'car_g':'#2e7d32','car_w':'#e0e0e0','fast_car':'#b71c1c'};
+    const col=colors[o.type]||'#555';
+    if(lane.night){
+      // headlights only
+      const hx=lane.dir===1?hw-6:-hw+6;
+      ctx.fillStyle='rgba(255,240,200,0.9)';
+      ctx.beginPath(); ctx.ellipse(hx,-2,14,7,0,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='rgba(255,240,200,0.3)';
+      ctx.beginPath(); ctx.ellipse(hx,-2,30,12,0,0,Math.PI*2); ctx.fill();
+    } else {
+      // car body
+      ctx.fillStyle=col;
+      roundRect(-hw,-hh,o.w,hh*2,6); ctx.fill();
+      // windows
+      ctx.fillStyle='rgba(150,220,255,.7)';
+      roundRect(-hw*.55,-hh*.85,o.w*.45,hh*1.1,3); ctx.fill();
+      roundRect(hw*.08,-hh*.85,o.w*.35,hh*1.1,3); ctx.fill();
+      // wheels
+      ctx.fillStyle='#222';
+      for(const wx of [-hw*.55,hw*.45])
+        for(const wy of [-hh*.9,hh*.75]){
+          ctx.beginPath(); ctx.ellipse(wx,wy,7,5,0,0,Math.PI*2); ctx.fill();
+        }
+    }
+  }
+  else if(o.type==='police'){
+    ctx.fillStyle='#1a237e';
+    roundRect(-hw,-hh,o.w,hh*2,6); ctx.fill();
+    // police stripe
+    ctx.fillStyle='#fff';
+    roundRect(-hw*.6,-hh*.25,o.w*.4,hh*.5,2); ctx.fill();
+    ctx.fillStyle='#c62828';
+    roundRect(hw*.1,-hh*.25,o.w*.3,hh*.5,2); ctx.fill();
+    // lights
+    const lt=Date.now()/200|0;
+    ctx.fillStyle=lt%2?'#f44336':'#2196f3';
+    ctx.beginPath(); ctx.ellipse(0,-hh-5,8,5,0,0,Math.PI*2); ctx.fill();
+  }
+  else if(o.type==='tram'){
+    ctx.fillStyle='#3949ab';
+    roundRect(-hw,-hh,o.w,hh*2,5); ctx.fill();
+    ctx.fillStyle='rgba(150,220,255,.6)';
+    roundRect(-hw+6,-hh*.9,o.w-12,hh*1.2,3); ctx.fill();
+    // stripe
+    ctx.fillStyle='#fff';
+    roundRect(-hw,0,o.w,hh*.3,0); ctx.fill();
+  }
+  else if(o.type==='drunk'){
+    // Person body
+    ctx.fillStyle='#795548';
+    roundRect(-9,-22,18,30,5); ctx.fill();
+    // head
+    ctx.fillStyle='#ffcc80';
+    ctx.beginPath(); ctx.ellipse(0,-28,10,10,0,0,Math.PI*2); ctx.fill();
+    // masskrug
+    ctx.fillStyle='#f9a825';
+    roundRect(8,-20,10,16,3); ctx.fill();
+    // rosy cheeks
+    ctx.fillStyle='rgba(255,100,100,.5)';
+    ctx.beginPath(); ctx.ellipse(-5,-26,4,3,0,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(5,-26,4,3,0,0,Math.PI*2); ctx.fill();
+  }
+  else if(o.type==='cyclist'){
+    // bike
+    ctx.strokeStyle='#555'; ctx.lineWidth=2;
+    ctx.beginPath();
+    ctx.ellipse(-14,4,10,10,0,0,Math.PI*2); ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(14,4,10,10,0,0,Math.PI*2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-14,4); ctx.lineTo(0,-8); ctx.lineTo(14,4); ctx.stroke();
+    // rider
+    ctx.fillStyle='#ef5350';
+    roundRect(-6,-24,12,16,4); ctx.fill();
+    ctx.fillStyle='#ffcc80';
+    ctx.beginPath(); ctx.ellipse(0,-28,7,7,0,0,Math.PI*2); ctx.fill();
+    // helmet
+    ctx.fillStyle='#f44336';
+    ctx.beginPath(); ctx.ellipse(0,-32,8,6,.3,Math.PI,Math.PI*2); ctx.fill();
+  }
+  else if(o.type==='jogger'){
+    const a=(o.anim||0);
+    // torso
+    ctx.fillStyle='#42a5f5';
+    roundRect(-8,-22,16,22,5); ctx.fill();
+    // head
+    ctx.fillStyle='#ffcc80';
+    ctx.beginPath(); ctx.ellipse(0,-28,8,8,0,0,Math.PI*2); ctx.fill();
+    // legs animated
+    ctx.strokeStyle='#1565c0'; ctx.lineWidth=4;
+    ctx.beginPath();
+    ctx.moveTo(-4,0);
+    ctx.lineTo(-4+Math.sin(a)*10,18);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(4,0);
+    ctx.lineTo(4-Math.sin(a)*10,18);
+    ctx.stroke();
+  }
+  else if(o.type==='surfer'){
+    // board
+    ctx.fillStyle='#ff9800';
+    roundRect(-20,6,40,8,4); ctx.fill();
+    // person
+    ctx.fillStyle='#29b6f6';
+    roundRect(-7,-20,14,26,5); ctx.fill();
+    ctx.fillStyle='#ffcc80';
+    ctx.beginPath(); ctx.ellipse(0,-25,8,8,0,0,Math.PI*2); ctx.fill();
+    // hair
+    ctx.fillStyle='#4e342e';
+    ctx.beginPath(); ctx.ellipse(0,-30,8,5,.1,Math.PI,Math.PI*2); ctx.fill();
+  }
+  else if(o.type==='naked'){
+    ctx.fillStyle='#ffcc80';
+    ctx.beginPath(); ctx.ellipse(0,-26,8,8,0,0,Math.PI*2); ctx.fill();
+    // body
+    ctx.fillStyle='#ffb74d';
+    roundRect(-7,-18,14,28,5); ctx.fill();
+    // censored bar
+    ctx.fillStyle='#000';
+    roundRect(-8,4,16,10,2); ctx.fill();
+    ctx.fillStyle='#fff';
+    ctx.font='bold 6px sans-serif'; ctx.textAlign='center';
+    ctx.fillText('😶',0,12);
+  }
+  else if(o.type==='ubahn'){
+    if(lane.dark){
+      // dark tunnel: just lights
+      ctx.fillStyle='rgba(255,111,0,.15)';
+      roundRect(-hw,-hh,o.w,hh*2,4); ctx.fill();
+      ctx.fillStyle='rgba(255,200,100,.9)';
+      ctx.beginPath(); ctx.ellipse(-hw+8,0,10,5,0,0,Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(hw-8,0,10,5,0,0,Math.PI*2); ctx.fill();
+    } else {
+      ctx.fillStyle='#37474f';
+      roundRect(-hw,-hh,o.w,hh*2,4); ctx.fill();
+      ctx.fillStyle='#ff6f00';
+      roundRect(-hw,-hh,o.w,hh*.35,0); ctx.fill();
+      // windows
+      ctx.fillStyle='rgba(255,220,100,.7)';
+      for(let i=0;i<4;i++) roundRect(-hw+16+i*(o.w/4),-hh*.3,o.w*.16,hh*.8,3), ctx.fill();
+    }
+  }
 
-function renderZoneBanner() {
-  const prog  = zoneBanner.t / zoneBanner.maxT;
-  const alpha = prog < 0.15 ? prog / 0.15 : prog > 0.75 ? 1 - (prog - 0.75) / 0.25 : 1;
-  const zIdx  = getZoneForRow(playerRow);
-  ctx.save();
-  ctx.globalAlpha = alpha;
-  ctx.fillStyle = 'rgba(0,0,0,0.55)';
-  ctx.fillRect(0, H * 0.42 - 28, W, 56);
-  ctx.fillStyle = ZONES[zIdx].accentColor;
-  ctx.font = '13px "Press Start 2P"';
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText('Zone ' + (zIdx + 1) + ': ' + zoneBanner.text, W / 2, H * 0.42);
   ctx.restore();
 }
 
-function renderOverlay() {
-  const prog  = overlayMsg.t / overlayMsg.maxT;
-  const alpha = prog < 0.2 ? prog / 0.2 : prog > 0.7 ? 1 - (prog - 0.7) / 0.3 : 1;
+function drawPowerup(type, x, y){
+  const t=Date.now()*.002;
   ctx.save();
-  ctx.globalAlpha = alpha;
-  ctx.font = 'bold 20px "Press Start 2P"';
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#fff';
-  ctx.shadowBlur = 12; ctx.shadowColor = '#000';
-  ctx.fillText(overlayMsg.text, W / 2, H * 0.38);
+  ctx.translate(x, y-4+Math.sin(t)*4);
+  // glow
+  ctx.shadowColor='#ffd700'; ctx.shadowBlur=12;
+  const colors={shield:'#4fc3f7',slow:'#ab47bc',rocket:'#ef5350',drunk:'#ffa726'};
+  ctx.fillStyle=colors[type]||'#ffd700';
+  roundRect(-14,-14,28,28,6); ctx.fill();
+  ctx.shadowBlur=0;
+  ctx.fillStyle='#fff';
+  ctx.font='16px sans-serif'; ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText(POW_ICONS[type]||'?',0,1);
   ctx.restore();
 }
 
-function renderScorePopups() {
-  for (const p of scorePopups) {
-    const alpha = 1 - p.t / p.maxT;
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.font = 'bold 14px "Exo 2"';
-    ctx.fillStyle = '#ffd700';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(p.text, p.x, p.y);
-    ctx.restore();
-  }
-}
+// ── PLAYER DRAW ────────────────────────────────────────────
+function drawPlayer(){
+  const ch=CHARS[charIdx];
+  ctx.save();
+  ctx.translate(P.px, P.py);
 
-function renderPaused() {
-  ctx.fillStyle = 'rgba(0,0,0,0.6)';
-  ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = '#def0fa';
-  ctx.font = 'bold 22px "Press Start 2P"';
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText('PAUSIERT', W / 2, H / 2 - 40);
+  if(ch.ghost) ctx.globalAlpha=.65;
+  if(P.drunk) ctx.rotate(P.drunkA);
 
-  drawButton(W/2 - 100, H/2, 200, 44, 'WEITER', '#22aa55', function(){ SCREEN='playing'; });
-  drawButton(W/2 - 100, H/2 + 56, 200, 44, 'AUFGEBEN', '#aa2222', function(){
-    player.dead = true; deathFinished = false; diePlayer();
-    // Fast-forward to dead screen
-    setTimeout(()=>{ if (!deathFinished){ deathFinished=true; finishDeath(); } }, 200);
-  });
-}
+  // shadow
+  ctx.fillStyle='rgba(0,0,0,.25)';
+  ctx.beginPath(); ctx.ellipse(0,24,18,6,0,0,Math.PI*2); ctx.fill();
 
-// ============================================================
-// START SCREEN
-// ============================================================
-function renderStart(ts) {
-  // Animated scrolling background
-  const t = ts * 0.0003;
-  ctx.fillStyle = '#0a0f1a';
-  ctx.fillRect(0, 0, W, H);
-
-  // Scrolling lane strips
-  const laneColors = ['#1a1a2e','#0d3b2e','#3b1f0a','#050510'];
-  for (let i = 0; i < 8; i++) {
-    const y = ((i * 80 - ts * 0.03) % (H + 80) + H + 80) % (H + 80) - 80;
-    ctx.fillStyle = laneColors[i % laneColors.length];
-    ctx.fillRect(0, y, W, 70);
+  // shield glow
+  if(P.shield){
+    ctx.strokeStyle='#4fc3f7';
+    ctx.lineWidth=3;
+    ctx.globalAlpha=(ch.ghost?.5:.7)*(0.5+0.4*Math.sin(Date.now()*.01));
+    ctx.beginPath(); ctx.ellipse(0,0,28,24,0,0,Math.PI*2); ctx.stroke();
+    ctx.globalAlpha=ch.ghost?.65:1;
   }
 
-  // Title
-  ctx.font = 'bold 30px "Press Start 2P"';
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  const titleY = H * 0.14;
-  ctx.fillStyle = '#222';
-  ctx.fillText('NICO FROG', W/2 + 3, titleY + 3);
-  ctx.fillStyle = '#ffd700';
-  ctx.fillText('NICO FROG', W/2, titleY);
+  drawFrogBody(ch);
+  ctx.restore();
+}
 
-  // Animated frog
-  const bob = Math.sin(ts * 0.003) * 6;
-  drawFrog(W/2, H * 0.3 + bob, TILE * 0.7, 0, 1, 1, CHAR_KEYS[selectedCharIdx], 1);
+function drawFrogBody(ch){
+  const s=22; // half-size
+  // back legs
+  ctx.fillStyle=ch.body;
+  ctx.beginPath(); ctx.ellipse(-s*.9,s*.6,s*.7,s*.3,.5,0,Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(s*.9,s*.6,s*.7,s*.3,-.5,0,Math.PI*2); ctx.fill();
+  // body
+  ctx.fillStyle=ch.body;
+  ctx.beginPath(); ctx.ellipse(0,0,s*.9,s*.75,0,0,Math.PI*2); ctx.fill();
+  // belly
+  ctx.fillStyle=ch.skin;
+  ctx.beginPath(); ctx.ellipse(0,s*.12,s*.55,s*.5,0,0,Math.PI*2); ctx.fill();
+  // front legs
+  ctx.fillStyle=ch.body;
+  ctx.beginPath(); ctx.ellipse(-s*.85,s*.2,s*.35,s*.2,-.3,0,Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(s*.85,s*.2,s*.35,s*.2,.3,0,Math.PI*2); ctx.fill();
 
-  // Character selector
-  const charKey  = CHAR_KEYS[selectedCharIdx];
-  const charConf = CHARS[charKey];
-  const charSave = DATA.characters[charKey];
-  const unlocked = charSave.unlocked;
-
-  ctx.fillStyle = 'rgba(0,0,0,0.5)';
-  drawRoundRect(W/2 - 150, H * 0.44, 300, 80, 10, 'rgba(0,0,0,0.5)', 'rgba(146,191,220,0.4)');
-
-  ctx.fillStyle = unlocked ? '#ffd700' : '#888';
-  ctx.font = '11px "Press Start 2P"';
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText(charConf.name, W/2, H * 0.44 + 18);
-
-  if (!unlocked) {
-    const hs = CHARS[charKey].unlock;
-    ctx.fillStyle = '#ff7777';
-    ctx.font = '8px "Press Start 2P"';
-    ctx.fillText('🔒 UNLOCK AT NICO ' + hs, W/2, H * 0.44 + 38);
-  } else {
-    ctx.fillStyle = '#7cf0ab';
-    ctx.font = '8px "Press Start 2P"';
-    ctx.fillText('BEST: ' + charSave.highscore, W/2, H * 0.44 + 38);
-    if (charConf.special) {
-      const specLabels = {
-        tram_half:'Tram freeze 50% kürzer', more_powerups:'Mehr Power-ups',
-        double_points:'2× Punkte (schnellere Autos)', phase:'1× durchgehen',
-        tram_half: 'Tram freeze 50% kürzer',
-      };
-      ctx.fillStyle = '#98bad0';
-      ctx.font = '7px "Exo 2"';
-      ctx.fillText('✨ ' + (specLabels[charConf.special] || charConf.special), W/2, H * 0.44 + 55);
+  // eyes
+  const eyeY=-s*.42;
+  const blink=(Date.now()/1000|0)%4===0 && (Date.now()%1000)<120;
+  for(const ex of [-s*.42,s*.42]){
+    if(!blink){
+      ctx.fillStyle='#fff'; ctx.beginPath(); ctx.ellipse(ex,eyeY,s*.3,s*.3,0,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='#111'; ctx.beginPath(); ctx.ellipse(ex+2,eyeY+2,s*.16,s*.16,0,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='#fff'; ctx.beginPath(); ctx.ellipse(ex,eyeY-4,s*.08,s*.08,0,0,Math.PI*2); ctx.fill();
+    } else {
+      ctx.strokeStyle='#333'; ctx.lineWidth=3;
+      ctx.beginPath(); ctx.moveTo(ex-8,eyeY); ctx.lineTo(ex+8,eyeY); ctx.stroke();
     }
   }
 
-  // Arrow buttons
-  ctx.font = '18px "Press Start 2P"';
-  ctx.fillStyle = '#def0fa';
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText('◀', W/2 - 170, H * 0.44 + 40);
-  ctx.fillText('▶', W/2 + 170, H * 0.44 + 40);
-
-  // Mini highscore leaderboard
-  const lbY = H * 0.58;
-  ctx.fillStyle = 'rgba(0,0,0,0.45)';
-  drawRoundRect(W/2 - 160, lbY, 320, 120, 8, 'rgba(0,0,0,0.45)', 'rgba(146,191,220,0.3)');
-  ctx.fillStyle = '#ffd700';
-  ctx.font = '8px "Press Start 2P"';
-  ctx.textAlign = 'center';
-  ctx.fillText('HIGHSCORES', W/2, lbY + 16);
-  ctx.font = '7px "Exo 2"';
-  let lbRow = 0;
-  CHAR_KEYS.forEach(k => {
-    const cs = DATA.characters[k];
-    if (!cs.unlocked) return;
-    ctx.textAlign = 'left';  ctx.fillStyle = '#def0fa';
-    ctx.fillText(CHARS[k].name, W/2 - 148, lbY + 34 + lbRow * 16);
-    ctx.textAlign = 'right'; ctx.fillStyle = '#ffd700';
-    ctx.fillText(cs.highscore, W/2 + 148, lbY + 34 + lbRow * 16);
-    lbRow++;
-    if (lbRow > 4) return;
-  });
-
-  // Start button
-  const startBlink = Math.floor(ts / 600) % 2 === 0;
-  if (startBlink || !unlocked) {
-    drawButton(W/2 - 120, H * 0.85, 240, 50,
-      unlocked ? 'SPIELEN' : '🔒 LOCKED',
-      unlocked ? '#22aa55' : '#555', unlocked ? startGame : null);
+  // blush
+  if(P.blush){
+    ctx.fillStyle='rgba(255,80,80,.5)';
+    ctx.beginPath(); ctx.ellipse(-s*.5,eyeY+s*.3,s*.2,s*.12,0,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(s*.5,eyeY+s*.3,s*.2,s*.12,0,0,Math.PI*2); ctx.fill();
   }
 
-  // Controls hint
-  ctx.fillStyle = '#98bad0';
-  ctx.font = '7px "Exo 2"';
-  ctx.textAlign = 'center';
-  ctx.fillText('← → Charakter wechseln  |  ENTER zum Spielen', W/2, H * 0.97);
+  // extras
+  if(ch.extra==='lederhose'){
+    ctx.fillStyle='#5d4037';
+    ctx.fillRect(-s*.55,s*.05,s*1.1,s*.35);
+    ctx.strokeStyle='#795548'; ctx.lineWidth=3;
+    ctx.beginPath(); ctx.moveTo(-s*.2,-s*.2); ctx.lineTo(-s*.3,s*.2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(s*.2,-s*.2); ctx.lineTo(s*.3,s*.2); ctx.stroke();
+  }
+  if(ch.extra==='shades'){
+    ctx.fillStyle='rgba(0,0,0,.85)';
+    for(const ex of [-s*.42,s*.42]){
+      roundRect(ex-s*.28,eyeY-s*.18,s*.52,s*.32,4); ctx.fill();
+    }
+    ctx.strokeStyle='#444'; ctx.lineWidth=2;
+    ctx.beginPath(); ctx.moveTo(-s*.14,eyeY); ctx.lineTo(s*.14,eyeY); ctx.stroke();
+  }
+  if(ch.extra==='crown'){
+    ctx.fillStyle='#ffd700';
+    const cy=-s*.9;
+    ctx.fillRect(-s*.6,cy,s*1.2,s*.28);
+    ctx.beginPath();
+    ctx.moveTo(-s*.6,cy); ctx.lineTo(-s*.6,cy-s*.5);
+    ctx.lineTo(-s*.2,cy-s*.28); ctx.lineTo(0,cy-s*.55);
+    ctx.lineTo(s*.2,cy-s*.28); ctx.lineTo(s*.6,cy-s*.5);
+    ctx.lineTo(s*.6,cy); ctx.closePath(); ctx.fill();
+    ctx.fillStyle='#e53935';
+    ctx.beginPath(); ctx.ellipse(0,cy-s*.42,s*.09,s*.09,0,0,Math.PI*2); ctx.fill();
+  }
+  if(ch.extra==='chain'){
+    ctx.strokeStyle='#ffd700'; ctx.lineWidth=3;
+    ctx.beginPath(); ctx.arc(0,s*.15,s*.55,.3,Math.PI-.3); ctx.stroke();
+    ctx.fillStyle='#ffd700';
+    ctx.beginPath(); ctx.arc(0,s*.6,s*.14,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#fff';
+    ctx.beginPath(); ctx.arc(0,s*.6,s*.07,0,Math.PI*2); ctx.fill();
+  }
 }
 
-// ============================================================
-// DEAD SCREEN
-// ============================================================
-function renderDead(ts) {
-  ctx.fillStyle = '#0a0f1a';
-  ctx.fillRect(0, 0, W, H);
+// ── UI ─────────────────────────────────────────────────────
+function renderUI(){
+  // top bar background
+  ctx.fillStyle='rgba(0,0,0,.55)';
+  ctx.fillRect(0,0,W,48);
 
-  // Particles still render
-  for (const p of particles) {
-    const alpha = 1 - p.life / p.maxLife;
-    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-    ctx.fillStyle = p.color; ctx.globalAlpha = alpha; ctx.fill();
-    ctx.globalAlpha = 1;
+  // score
+  ctx.fillStyle='#ffd700';
+  ctx.font='16px "Press Start 2P"';
+  ctx.textAlign='left';
+  ctx.fillText(score,12,32);
+
+  // highscore
+  const hi=sv.hi[CHARS[charIdx].id]||0;
+  ctx.fillStyle='#aaa';
+  ctx.font='9px "Press Start 2P"';
+  ctx.textAlign='right';
+  ctx.fillText('BEST '+hi, W-12,20);
+
+  // zone name
+  const lane=getLane(P.row);
+  if(lane?.zone){
+    ctx.fillStyle='rgba(255,255,255,.7)';
+    ctx.font='8px "Press Start 2P"';
+    ctx.textAlign='center';
+    ctx.fillText(lane.zone.name, W/2, 20);
   }
 
-  // OIDA!! pulsing
-  const pulse = 1 + Math.sin(ts * 0.005) * 0.05;
+  // active powerups
+  let px2=W/2-70;
+  for(const k in activeP){
+    const t=activeP[k];
+    ctx.fillStyle=k==='shield'?'#4fc3f7':k==='slow'?'#ab47bc':k==='drunk'?'#ffa726':'#ef5350';
+    roundRectFill(px2,52,52,28,6);
+    ctx.fillStyle='#fff';
+    ctx.font='15px sans-serif'; ctx.textAlign='center';
+    ctx.fillText(POW_ICONS[k],px2+16,71);
+    ctx.fillStyle='#fff';
+    ctx.font='8px "Exo 2"'; ctx.textAlign='left';
+    ctx.fillText(Math.ceil(t)+'s',px2+32,71);
+    px2+=60;
+  }
+
+  // combo
+  if(combo>=3){
+    const f=Math.min(1,combo/8);
+    ctx.fillStyle=`hsl(${30-f*30},100%,60%)`;
+    ctx.font='bold 14px "Exo 2"'; ctx.textAlign='left';
+    ctx.fillText('🔥 x'+comboMult, 12, 55);
+  }
+
+  // pause hint
+  ctx.fillStyle='rgba(255,255,255,.3)';
+  ctx.font='7px "Exo 2"';
+  ctx.textAlign='right';
+  ctx.fillText('ESC=Pause',W-8,H-8);
+}
+
+// ── PAUSE ──────────────────────────────────────────────────
+function renderPause(){
+  ctx.fillStyle='rgba(0,0,0,.6)';
+  ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='#ffd700';
+  ctx.font='22px "Press Start 2P"';
+  ctx.textAlign='center';
+  ctx.fillText('PAUSE',W/2,H/2-20);
+  ctx.fillStyle='#fff';
+  ctx.font='11px "Exo 2"';
+  ctx.fillText('ESC oder P zum Weiterspielen',W/2,H/2+20);
+}
+
+// ── GAME OVER ──────────────────────────────────────────────
+function renderGameOver(){
+  const ch=CHARS[charIdx];
+  const hi=sv.hi[ch.id]||0;
+  const newBest=score>=hi&&score>0;
+
+  ctx.fillStyle='rgba(0,0,0,.75)';
+  ctx.fillRect(0,0,W,H);
+
+  // OIDA!!
+  const shake=P.deathT<.5?Math.sin(P.deathT*80)*6:0;
   ctx.save();
-  ctx.translate(W/2, H * 0.28);
-  ctx.scale(pulse, pulse);
-  ctx.font = 'bold 36px "Press Start 2P"';
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#ff4444';
-  ctx.shadowBlur = 20; ctx.shadowColor = '#ff0000';
-  ctx.fillText('OIDA!!', 0, 0);
+  ctx.translate(W/2+shake, H*.22);
+  ctx.fillStyle='#ef5350';
+  ctx.font='28px "Press Start 2P"';
+  ctx.textAlign='center';
+  ctx.fillText('OIDA!!',0,0);
   ctx.restore();
 
-  // Score card
-  drawRoundRect(W/2 - 170, H * 0.38, 340, 220, 14, 'rgba(10,20,35,0.92)', 'rgba(146,191,220,0.5)');
-
-  ctx.fillStyle = '#def0fa';
-  ctx.font = '10px "Press Start 2P"';
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText('GAME OVER', W/2, H * 0.38 + 28);
-
-  const isRecord = score > prevHighscore;
-  ctx.fillStyle = isRecord ? '#ffd700' : '#def0fa';
-  ctx.font = 'bold 28px "Press Start 2P"';
-  ctx.fillText(score, W/2, H * 0.38 + 80);
-
-  ctx.fillStyle = '#98bad0';
-  ctx.font = '8px "Exo 2"';
-  ctx.fillText('SCORE', W/2, H * 0.38 + 105);
-
-  if (isRecord) {
-    ctx.fillStyle = '#ffd700';
-    ctx.font = 'bold 11px "Press Start 2P"';
-    ctx.fillText('★ NEW RECORD! ★', W/2, H * 0.38 + 130);
+  // dead frog visual
+  ctx.save();
+  ctx.translate(W/2, H*.36);
+  if(P.deathType==='squish'){
+    ctx.scale(1.8,.3);
+    drawFrogBody(ch);
   } else {
-    ctx.fillStyle = '#98bad0';
-    ctx.font = '8px "Exo 2"';
-    ctx.fillText('Highscore: ' + DATA.characters[activeChar].highscore, W/2, H * 0.38 + 130);
+    ctx.globalAlpha=.4;
+    drawFrogBody(ch);
   }
+  ctx.restore();
 
-  // Zone reached
-  ctx.fillStyle = '#7cf0ab';
-  ctx.font = '8px "Exo 2"';
-  ctx.fillText('Zone ' + (getZoneForRow(maxRow) + 1) + ' — Reihe ' + maxRow + ' erreicht', W/2, H * 0.38 + 152);
+  // score box
+  ctx.fillStyle='rgba(255,255,255,.1)';
+  roundRectFill(W/2-130,H*.47,260,70,10);
+  ctx.fillStyle='#ffd700';
+  ctx.font='26px "Press Start 2P"';
+  ctx.textAlign='center';
+  ctx.fillText(score, W/2, H*.50+30);
+  ctx.fillStyle='#aaa';
+  ctx.font='9px "Press Start 2P"';
+  ctx.fillText(newBest?'★ NEUER REKORD!':'BEST: '+hi, W/2, H*.50+52);
 
-  // Combo
-  if (combo >= 2) {
-    ctx.fillStyle = '#ff9900';
-    ctx.fillText('Bester Combo: x' + combo, W/2, H * 0.38 + 170);
-  }
+  // buttons
+  // NOCHMAL
+  ctx.fillStyle='#4caf50';
+  roundRectFill(W/2-85,H*.68,170,46,10);
+  ctx.fillStyle='#fff';
+  ctx.font='12px "Press Start 2P"';
+  ctx.fillText('NOCHMAL',W/2,H*.68+29);
 
-  // Geist unlock hint
-  if (DATA.characters.geist && DATA.characters.geist.unlocked && !DATA.characters.geist._shown) {
-    DATA.characters.geist._shown = true;
-    ctx.fillStyle = '#aaddff';
-    ctx.font = '7px "Press Start 2P"';
-    ctx.fillText('👻 GEIST-NICO FREIGESCHALTET!', W/2, H * 0.38 + 192);
-  }
+  // CHARAKTER WECHSELN
+  ctx.fillStyle='#1565c0';
+  roundRectFill(W/2-105,H*.78,210,46,10);
+  ctx.fillStyle='#fff';
+  ctx.font='9px "Press Start 2P"';
+  ctx.fillText('CHARAKTER WECHSELN',W/2,H*.78+29);
 
-  // Buttons
-  drawButton(W/2 - 150, H * 0.74, 140, 46, 'NOCHMAL', '#22aa55', startGame);
-  drawButton(W/2 + 10,  H * 0.74, 140, 46, 'CHARAKTER', '#2255aa', function(){
-    SCREEN = 'start';
-  });
+  ctx.fillStyle='rgba(255,255,255,.4)';
+  ctx.font='9px "Exo 2"';
+  ctx.fillText('ENTER = Nochmal',W/2,H*.92);
 }
 
-// ============================================================
-// BUTTONS
-// ============================================================
-const buttons = [];
-function drawButton(x, y, w, h, label, color, action) {
-  drawRoundRect(x, y, w, h, 10, color, 'rgba(255,255,255,0.25)');
-  ctx.fillStyle = '#fff';
-  ctx.font = 'bold 9px "Press Start 2P"';
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText(label, x + w/2, y + h/2);
-  if (action) {
-    buttons.push({ x, y, w, h, action, frame: frameN });
-  }
-}
-let frameN = 0;
+// ── MENU ───────────────────────────────────────────────────
+function renderMenu(){
+  // animated bg
+  const t=Date.now()*.0008;
+  const grad=ctx.createLinearGradient(0,0,0,H);
+  grad.addColorStop(0,'#0a0a1a'); grad.addColorStop(1,'#1a1a3e');
+  ctx.fillStyle=grad; ctx.fillRect(0,0,W,H);
 
-// ============================================================
-// INPUT
-// ============================================================
-let swipeStartX = 0, swipeStartY = 0;
-
-document.addEventListener('keydown', e => {
-  if (SCREEN === 'start') {
-    if (e.key === 'ArrowLeft')  { selectedCharIdx = (selectedCharIdx - 1 + CHAR_KEYS.length) % CHAR_KEYS.length; }
-    if (e.key === 'ArrowRight') { selectedCharIdx = (selectedCharIdx + 1) % CHAR_KEYS.length; }
-    if (e.key === 'Enter' || e.key === ' ') {
-      const k = CHAR_KEYS[selectedCharIdx];
-      if (DATA.characters[k].unlocked) startGame();
+  // moving bg tiles
+  ctx.fillStyle='rgba(255,255,255,.03)';
+  for(let r=0;r<10;r++)
+    for(let c=0;c<8;c++){
+      if((r+c+Math.floor(t))%3===0)
+        ctx.fillRect(c*TILE,r*TILE,TILE-2,TILE-2);
     }
-    return;
-  }
-  if (SCREEN === 'dead') {
-    if (e.key === 'Enter' || e.key === ' ') startGame();
-    return;
-  }
-  if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
-    SCREEN = SCREEN === 'paused' ? 'playing' : 'paused';
-    return;
-  }
-  if (SCREEN !== 'playing') return;
-  e.preventDefault();
-  if (e.key === 'ArrowUp'    || e.key === 'w' || e.key === 'W') tryMove(0, -1);
-  if (e.key === 'ArrowDown'  || e.key === 's' || e.key === 'S') tryMove(0,  1);
-  if (e.key === 'ArrowLeft'  || e.key === 'a' || e.key === 'A') tryMove(-1, 0);
-  if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') tryMove(1,  0);
-});
 
-canvas.addEventListener('touchstart', e => {
-  swipeStartX = e.touches[0].clientX;
-  swipeStartY = e.touches[0].clientY;
-  e.preventDefault();
-}, { passive: false });
+  // title
+  ctx.save();
+  ctx.translate(W/2, 90+Math.sin(t*1.5)*4);
+  ctx.fillStyle='#ffd700';
+  ctx.font='24px "Press Start 2P"';
+  ctx.textAlign='center';
+  ctx.shadowColor='#ffd700'; ctx.shadowBlur=20;
+  ctx.fillText('NICO FROG',0,0);
+  ctx.shadowBlur=0;
+  ctx.fillStyle='rgba(255,255,255,.6)';
+  ctx.font='8px "Press Start 2P"';
+  ctx.fillText('MÜNCHEN EDITION 🐸',0,28);
+  ctx.restore();
 
-canvas.addEventListener('touchend', e => {
-  const dx = e.changedTouches[0].clientX - swipeStartX;
-  const dy = e.changedTouches[0].clientY - swipeStartY;
-  const minSwipe = 28;
-  if (SCREEN === 'start') {
-    if (Math.abs(dx) > minSwipe) {
-      if (dx < 0) selectedCharIdx = (selectedCharIdx - 1 + CHAR_KEYS.length) % CHAR_KEYS.length;
-      else         selectedCharIdx = (selectedCharIdx + 1) % CHAR_KEYS.length;
-    } else if (Math.abs(dy) < minSwipe) {
-      // Tap
-      const k = CHAR_KEYS[selectedCharIdx];
-      if (DATA.characters[k].unlocked) startGame();
-    }
-    return;
+  // animated frog on menu
+  ctx.save();
+  ctx.translate(W/2, 175+Math.sin(t*3)*6);
+  drawFrogBody(CHARS[charIdx]);
+  ctx.restore();
+
+  // character card
+  const ch=CHARS[charIdx];
+  const unlocked=isUnlocked(ch);
+  ctx.fillStyle='rgba(255,255,255,.07)';
+  roundRectFill(W/2-150,210,300,140,12);
+  ctx.strokeStyle=unlocked?'#4caf50':'#666';
+  ctx.lineWidth=2;
+  roundRectStroke(W/2-150,210,300,140,12);
+
+  ctx.fillStyle=unlocked?'#fff':'#888';
+  ctx.font='14px "Press Start 2P"';
+  ctx.textAlign='center';
+  ctx.fillText(ch.name, W/2, 238);
+
+  ctx.fillStyle='rgba(255,255,255,.6)';
+  ctx.font='11px "Exo 2"';
+  ctx.fillText(ch.desc, W/2, 260);
+
+  if(!unlocked){
+    ctx.fillStyle='#ef5350';
+    ctx.font='10px "Exo 2"';
+    const r=ch.unlockReq;
+    let hint='';
+    if(r.type==='score') hint=`🔒 Nico Highscore: ${r.n}`;
+    else hint='🔒 Easter Egg: 3x bei Score 0 sterben';
+    ctx.fillText(hint,W/2,282);
   }
-  if (SCREEN === 'dead') { startGame(); return; }
-  if (SCREEN !== 'playing') return;
-  if (Math.abs(dx) > Math.abs(dy)) {
-    if (Math.abs(dx) > minSwipe) tryMove(dx > 0 ? 1 : -1, 0);
+
+  const hi=sv.hi[ch.id]||0;
+  ctx.fillStyle='#ffd700';
+  ctx.font='11px "Press Start 2P"';
+  ctx.fillText('BEST: '+hi, W/2,310);
+
+  // arrows
+  ctx.fillStyle='rgba(255,255,255,.7)';
+  ctx.font='22px sans-serif';
+  ctx.fillText('◀',W/2-145,310);
+  ctx.fillText('▶',W/2+125,310);
+
+  // char counter
+  ctx.fillStyle='rgba(255,255,255,.4)';
+  ctx.font='9px "Exo 2"';
+  ctx.fillText((charIdx+1)+' / '+CHARS.length, W/2, 340);
+
+  // dots
+  for(let i=0;i<CHARS.length;i++){
+    ctx.fillStyle=i===charIdx?'#ffd700':'#444';
+    ctx.beginPath(); ctx.arc(W/2-CHARS.length*8+i*16,360,5,0,Math.PI*2); ctx.fill();
+  }
+
+  // start / locked button
+  if(unlocked){
+    ctx.fillStyle='#4caf50';
+    roundRectFill(W/2-100,H*.6,200,52,12);
+    ctx.shadowColor='#4caf50'; ctx.shadowBlur=15;
+    ctx.fillStyle='#fff';
+    ctx.font='14px "Press Start 2P"';
+    ctx.fillText('START!',W/2,H*.6+33);
+    ctx.shadowBlur=0;
   } else {
-    if (Math.abs(dy) > minSwipe) tryMove(0, dy > 0 ? 1 : -1);
-  }
-  e.preventDefault();
-}, { passive: false });
-
-canvas.addEventListener('click', e => {
-  const rect = canvas.getBoundingClientRect();
-  const scaleX = W / rect.width;
-  const scaleY = H / rect.height;
-  const mx = (e.clientX - rect.left) * scaleX;
-  const my = (e.clientY - rect.top)  * scaleY;
-
-  // Check character arrow clicks on start screen
-  if (SCREEN === 'start') {
-    const arrowY = H * 0.44 + 40;
-    if (Math.abs(my - arrowY) < 30) {
-      if (mx < W/2 - 120) selectedCharIdx = (selectedCharIdx - 1 + CHAR_KEYS.length) % CHAR_KEYS.length;
-      if (mx > W/2 + 120) selectedCharIdx = (selectedCharIdx + 1) % CHAR_KEYS.length;
-    }
+    ctx.fillStyle='#444';
+    roundRectFill(W/2-100,H*.6,200,52,12);
+    ctx.fillStyle='#888';
+    ctx.font='12px "Press Start 2P"';
+    ctx.fillText('LOCKED 🔒',W/2,H*.6+33);
   }
 
-  // Check buttons from last frame
-  for (const btn of buttons) {
-    if (btn.frame === frameN - 1 && mx >= btn.x && mx <= btn.x + btn.w && my >= btn.y && my <= btn.y + btn.h) {
-      if (btn.action) btn.action();
-      return;
-    }
-  }
-});
+  ctx.fillStyle='rgba(255,255,255,.3)';
+  ctx.font='8px "Exo 2"';
+  ctx.fillText('WASD / Pfeile / Swipe zum Spielen',W/2,H*.72);
+  ctx.fillText('◀ ▶  zum Wechseln • ENTER zum Starten',W/2,H*.76);
 
-// ============================================================
-// START GAME
-// ============================================================
-function startGame() {
-  const key = CHAR_KEYS[selectedCharIdx];
-  if (!DATA.characters[key].unlocked) return;
-  activeChar = key;
-  charData   = CHARS[key];
-  DATA.lastChar = key;
-  saveData();
-
-  score         = 0;
-  maxRow        = 0;
-  playerRow     = 0;
-  combo         = 0;
-  lastJumpT     = -9999;
-  diffMult      = 0;
-  rows          = [];
-  particles     = [];
-  scorePopups   = [];
-  powerupState  = { type: null };
-  pendingRakete = 0;
-  deathFinished = false;
-  prevHighscore = DATA.characters[key].highscore;
-  eventTimer    = 25000 + Math.random() * 15000;
-  eventActive   = null;
-  waterFallTimer= 0;
-  overlayMsg    = null;
-  zoneBanner    = null;
-  inputQueue    = null;
-
-  player = makePlayer();
-  cameraPY     = 0;
-  cameraTarget = 0;
-
-  buildRows();
-  SCREEN = 'playing';
-  updateHUD();
-
-  // Zone 1 banner
-  setTimeout(() => { zoneBanner = { text: ZONES[0].name, t: 0, maxT: 2500 }; }, 400);
+  menuBounce+=.05;
 }
 
-// ============================================================
-// HUD (external DOM)
-// ============================================================
-function updateHUD() {
-  const zoneEl = document.getElementById('uiZone');
-  const hsEl   = document.getElementById('uiHs');
-  const chEl   = document.getElementById('uiChar');
-  if (zoneEl) zoneEl.textContent = getZoneForRow(playerRow) + 1;
-  if (hsEl)   hsEl.textContent   = DATA.characters[activeChar || 'nico'].highscore;
-  if (chEl)   chEl.textContent   = charData ? charData.name : 'Nico';
+// ── CANVAS HELPERS ─────────────────────────────────────────
+function roundRect(x,y,w,h,r){
+  ctx.beginPath(); ctx.roundRect(x,y,w,h,r);
+}
+function roundRectFill(x,y,w,h,r){
+  ctx.beginPath(); ctx.roundRect(x,y,w,h,r); ctx.fill();
+}
+function roundRectStroke(x,y,w,h,r){
+  ctx.beginPath(); ctx.roundRect(x,y,w,h,r); ctx.stroke();
 }
 
-// ============================================================
-// MAIN LOOP
-// ============================================================
-function loop(ts) {
-  frameN++;
-  buttons.length = 0; // clear button registry each frame
-  update(ts);
-  render(ts);
+// ── GAME LOOP ──────────────────────────────────────────────
+function loop(ts){
+  const dt=lastTs ? Math.min((ts-lastTs)/1000,.08) : .016;
+  lastTs=ts;
+  if(gstate==='PLAYING') update(dt);
+  render();
   requestAnimationFrame(loop);
 }
-
-// ============================================================
-// INIT
-// ============================================================
-DATA = loadData();
-selectedCharIdx = Math.max(0, CHAR_KEYS.indexOf(DATA.lastChar || 'nico'));
-updateHUD();
-lastT = performance.now();
 requestAnimationFrame(loop);
 </script>
 </body>
