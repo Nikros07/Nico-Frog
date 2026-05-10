@@ -259,7 +259,7 @@ function initGame(){
   lanes=[];nextRow=0;score=0;bestRow=0;
   combo=0;comboT=0;comboMult=1;
   particles=[];floats=[];activeP={};
-  evTxt='';evTxtT=0;gSlowT=0;gStopT=0;
+  evTxt='';evTxtT=0;gSlowT=0;gStopT=0;gStopTx='';zoneEventCooldown=0;
   for(let i=0;i<30;i++) spawnLane();
   gstate='PLAYING';
 }
@@ -443,7 +443,10 @@ function tryMove(dr,dc){
   if(dr>0){
     combo++; comboT=1.5;
     comboMult=Math.min(1+Math.floor(combo/3),4);
-    score+=comboMult*CHARS[charIdx].scoreMult;
+    const destLane=getLane(nr);
+    const laneBonus=(destLane?.bonus||1);
+    score+=comboMult*CHARS[charIdx].scoreMult*laneBonus;
+    if(laneBonus>1&&!destLane.scored){destLane.scored=true;showFloat('x'+laneBonus+' U-BAHN!','#ff6f00',nc*TILE+TILE/2,PSY-40);}
     bestRow=Math.max(bestRow,P.row);
     if(Math.random()<.1) showFloat(PHRASES[rngI(0,PHRASES.length-1)],'#fff200',P.px,PSY-40);
   } else {combo=0;comboT=0;comboMult=1;}
@@ -462,6 +465,7 @@ function update(dt){
   if(comboT>0){comboT-=dt;if(comboT<=0){combo=0;comboMult=1;}}
   if(gSlowT>0)gSlowT-=dt;
   if(gStopT>0)gStopT-=dt;
+  if(zoneEventCooldown>0)zoneEventCooldown-=dt;
   for(const k in activeP){activeP[k]-=dt;if(activeP[k]<=0){delete activeP[k];if(k==='shield')P.shield=false;if(k==='drunk')P.drunk=false;}}
 
   // move anim
@@ -510,7 +514,7 @@ function update(dt){
     }
   }
 
-  if(!P.moving&&P.alive){checkCollision();collectPow();}
+  if(!P.moving&&P.alive){checkCollision();collectPow();checkBierKrug();checkZoneEvents();}
 
   // particles
   particles=particles.filter(p=>{
@@ -577,6 +581,42 @@ function collectPow(){
   else if(pw.type==='drunk'){P.drunk=true;activeP.drunk=10;}
   showFloat(POW_ICONS[pw.type]+' '+pw.type.toUpperCase(),'#fff',P.px,PSY-35);
   burst(P.px,P.py,C.coin,16);
+}
+
+// Collect floating Bierkrug on water lanes
+function checkBierKrug(){
+  const lane=getLane(P.row);
+  if(!lane||!lane.isWater)return;
+  for(const o of lane.obs){
+    if(o.type!=='bierkrug'||o.collected)continue;
+    if(P.px>o.x-10&&P.px<o.x+o.w+10){
+      o.collected=true;
+      score+=5;
+      showEvt('🍺 Prost Nico! +5 Punkte');
+      burst(o.x+o.w/2, getGY(lane.id)-LTOP/2, C.coin, 14);
+    }
+  }
+}
+
+// Zone-specific random events (Stau, Festzelt, etc.)
+let zoneEventCooldown=0;
+function checkZoneEvents(){
+  if(zoneEventCooldown>0)return;
+  const lane=getLane(P.row);
+  if(!lane||!lane.zone)return;
+  const zid=lane.zone.id;
+  // Autobahn Stau
+  if(zid==='autobahn'&&Math.random()<.004&&gStopT<=0){
+    gStopT=3.5;gStopTx='Typisch München 🙄';
+    showEvt('🚗 STAU! Typisch München 🙄');
+    zoneEventCooldown=12;
+  }
+  // Oktoberfest Feierabend
+  if(zid==='wiesn'&&Math.random()<.004&&gStopT<=0){
+    gStopT=3;gStopTx='Feierabend!';
+    showEvt('🍺 Feierabend! Alle stoppen!');
+    zoneEventCooldown=15;
+  }
 }
 
 function die(type){
@@ -661,12 +701,24 @@ function renderWorld(){
   if(evTxtT>0){
     const a=Math.min(evTxtT*.6,1);
     ctx.globalAlpha=a;
+    ctx.fillStyle='rgba(0,0,0,.55)';
+    ctx.beginPath();ctx.roundRect(W/2-160,H*.39,320,34,8);ctx.fill();
     ctx.fillStyle='#fff';
     ctx.font='bold 14px "Exo 2"';
     ctx.textAlign='center';
-    ctx.fillText(evTxt,W/2+1,H*.42+1);
-    ctx.fillStyle='#111';
-    ctx.fillText(evTxt,W/2,H*.42);
+    ctx.fillText(evTxt,W/2,H*.41);
+    ctx.globalAlpha=1;
+  }
+  // stau / festzelt stop banner
+  if(gStopT>0&&gStopTx){
+    const a=Math.min(gStopT,.5)*2;
+    ctx.globalAlpha=a;
+    ctx.fillStyle='rgba(0,0,0,.6)';
+    ctx.beginPath();ctx.roundRect(W/2-140,H*.46,280,32,8);ctx.fill();
+    ctx.fillStyle='#ffd700';
+    ctx.font='bold 13px "Press Start 2P"';
+    ctx.textAlign='center';
+    ctx.fillText(gStopTx,W/2,H*.48);
     ctx.globalAlpha=1;
   }
 }
